@@ -212,13 +212,28 @@ def op_reemplazar(p, buscar, reemplazar, autor, marcado, contador):
     return 1
 
 
-def op_insertar_despues(p, textos, autor, marcado, contador):
-    """Añade párrafos nuevos detrás de `p`, heredando su estilo."""
+def op_insertar_despues(p, textos, autor, marcado, contador, desde=0, antes=False):
+    """Añade párrafos nuevos detrás de `p`, heredando su estilo.
+
+    `autor` puede ser una lista, uno por párrafo: en una versión que junta varias pasadas, cada
+    párrafo nuevo lleva el revisor de la suya (3-oct-2026). `desde`: cuántos párrafos nuevos lleva ya
+    detrás ese mismo `p`, para que una segunda inserción quede detrás de la primera y no delante.
+    `antes`: los párrafos entran DELANTE de `p` (un párrafo nuevo que abre el capítulo no tiene otro
+    del que colgar: detrás del título heredaría su estilo; delante del primero hereda el del texto).
+    """
     padre = p.getparent()
-    pos = list(padre).index(p)
+    # Delante de `p`: el k-ésimo va en pos + k - 1, y `p` se va corriendo detrás de todos.
+    pos = list(padre).index(p) - 1 if antes else list(padre).index(p) + desde
+    autores = autor if isinstance(autor, (list, tuple)) else None
+    # De quién hereda el estilo. Detrás de un TÍTULO lo nuevo es texto, no otro título: toma el del
+    # primer párrafo de texto que le sigue (y si no hay ninguno, el normal).
+    modelo = p
+    if not antes and _nivel_de(p) is not None:
+        modelo = next((h for h in p.itersiblings(w("p")) if _nivel_de(h) is None), None)
     for k, t in enumerate(textos):
+        autor = autores[k] if autores else autor
         nuevo = etree.Element(w("p"))
-        ppr_orig = p.find(w("pPr"))
+        ppr_orig = modelo.find(w("pPr")) if modelo is not None else None
         if ppr_orig is not None:
             ppr = copy.deepcopy(ppr_orig)
             for basura in ppr.findall(w("rPr")):
@@ -392,7 +407,12 @@ def aplicar(entrada, salida, lote, marcado=False, autor_defecto="HumanInk", dry_
     informe = {"aplicadas": 0, "fallidas": 0, "detalle": []}
 
     # De atrás hacia delante: así una inserción no desplaza los índices de las siguientes.
-    for k, iv in sorted(enumerate(lote), key=lambda x: -(x[1].get("parrafo") or 0)):
+    # Y sobre un mismo párrafo, PRIMERO lo que se inserta detrás de él y después lo que lo retoca o
+    # lo borra: el párrafo se busca por su huella en el texto vivo, y una vez retocado o marcado como
+    # borrado ya no se le encuentra (3-oct-2026: «retoca este párrafo y añade otro detrás» fallaba).
+    insertados = {}   # por párrafo ancla: cuántos nuevos lleva ya detrás
+    for k, iv in sorted(enumerate(lote), key=lambda x: (-(x[1].get("parrafo") or 0),
+                                                         0 if x[1].get("op") == "insertar_despues" else 1)):
         op = iv.get("op", "reemplazar")
         autor = iv.get("autor") or autor_defecto
         linea = {"n": k, "op": op, "autor": autor, "motivo": iv.get("motivo", "")}
@@ -406,7 +426,14 @@ def aplicar(entrada, salida, lote, marcado=False, autor_defecto="HumanInk", dry_
                 op_reemplazar(p, iv["buscar"], iv.get("reemplazar", ""), autor, marcado, contador)
             elif op == "insertar_despues":
                 textos = iv["texto"] if isinstance(iv["texto"], list) else [iv["texto"]]
-                op_insertar_despues(p, textos, autor, marcado, contador)
+                # `autores`: un revisor por párrafo. Solo vale si hay uno para cada uno; si no, el de la intervención.
+                suyos = iv.get("autores")
+                quien = [a or autor for a in suyos] if isinstance(suyos, list) and len(suyos) == len(textos) else autor
+                if iv.get("antes"):
+                    op_insertar_despues(p, textos, quien, marcado, contador, antes=True)
+                else:
+                    op_insertar_despues(p, textos, quien, marcado, contador, desde=insertados.get(id(p), 0))
+                    insertados[id(p)] = insertados.get(id(p), 0) + len(textos)
             elif op == "borrar_parrafo":
                 op_borrar_parrafo(p, autor, marcado, contador)
             else:
