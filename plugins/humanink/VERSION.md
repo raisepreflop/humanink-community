@@ -1,14 +1,14 @@
-# HumanInk Community — versión 2.3.4-club
+# HumanInk Community — versión 2.3.5-club
 
 Esta es la edición **Community** de HumanInk para miembros de Escritores Aumentados.
 Aquí tienes, en claro, **qué incluye** y **qué no** — para que sepas exactamente qué has instalado.
 
-> **Versión:** `2.3.4-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
+> **Versión:** `2.3.5-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
 > `-club` la identifica. Se actualiza sola desde el catálogo (o pulsa Sincronizar).
 
 ## Qué cambia en esta versión
 
-- Los colaboradores ya no toman por tu manuscrito un documento de HumanInk que lleve la versión en el nombre: el informe de lectura, de editor o de lectores beta, el diagnóstico, el plan o el registro de reescritura, y lo que queda «para ti» tras una corrección («informe-lectura-…-v03.docx», «…-v03-para-ti.docx»). La versión siguiente sale de tu libro, también si tu libro se llama «Informe…» o «Diagnóstico…». Te afecta sobre todo si trabajas el mismo libro con el Studio y con Cowork.
+- En Cowork para Windows, 20 colaboradores no aparecían (`/humanink:reader`, `editor`, `coach`, `copyeditor`…) y Claude decía que no estaban instalados. Hemos quitado lo que los escondía: ahora deberían salir los 27. Lo demás no cambia: cada colaborador hace lo mismo que en la 2.3.4. Una diferencia pequeña: si le pides a Claude algo con tus palabras («léete mi novela»), ahora puede proponerte el colaborador que toca.
 
 ## Lo que incluye
 

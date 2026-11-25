@@ -3,7 +3,6 @@ name: coach
 description: "Coach literario — la biblia de tu historia y la biblia viva (con --bible-delta actualiza la biblia y el registro de promesas después de cada capítulo), escaleta Escena/Secuela, consultoría literaria y comercial, y la cabeza del escritor. El colaborador que te hace escribir mejor y terminar el libro."
 allowed-tools: Bash, Read, Write
 argument-hint: "[ruta del proyecto] [--bible] [--bible-delta [capítulo]] [--outline] [--ask \"pregunta\"] [--learn \"tema\"] [--mindset] [--review]"
-disable-model-invocation: true
 model: opus
 effort: high
 ---
@@ -11,7 +10,7 @@ effort: high
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.4-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

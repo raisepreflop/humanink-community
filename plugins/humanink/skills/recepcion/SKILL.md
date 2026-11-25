@@ -3,14 +3,13 @@ name: recepcion
 description: "Recepción — la puerta de entrada. Le dices qué quieres hacer hoy con tu libro y te pone en contacto con el colaborador que lo hace, diciéndote antes qué necesita de ti. No trabaja el texto: reparte."
 allowed-tools: Bash, Read
 argument-hint: "[qué quieres hacer hoy, con tus palabras, o vacío para que te lo pregunte]"
-disable-model-invocation: true
 model: haiku
 ---
 
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.4-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

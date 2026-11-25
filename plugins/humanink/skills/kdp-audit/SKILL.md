@@ -3,7 +3,6 @@ name: kdp-audit
 description: "Auditor de fichas de Amazon KDP — auditoría completa de la página de un libro en Amazon a partir de su ASIN. Analiza título, subtítulo y palabras clave, BSR y categorías con la posición exacta en cada una, calidad de portada y visibilidad en miniatura, ISBN propio o de KDP, reseñas y valoración media, formatos y traducciones disponibles, cumplimiento de la política de metadatos de KDP, precio por formato, inscripción en KDP Select y antigüedad de la publicación, y lo compara con tres o más competidores mejor posicionados en las mismas categorías. Entrega una nota por aspecto y una global sobre 100, un plan de mejoras priorizado en Word y un audit.json legible por máquina para seguir la evolución. Úsalo cuando el autor pida auditar o revisar una ficha de Amazon, dé un ASIN, o mencione BSR, posición por categorías, KDP Select, portada, reseñas o comparación con la competencia."
 allowed-tools: Bash, Read, Write, ToolSearch
 argument-hint: "<ASIN o URL de Amazon> [--marketplace amazon.es|amazon.com|…]"
-disable-model-invocation: true
 model: sonnet
 effort: medium
 ---
@@ -11,7 +10,7 @@ effort: medium
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.4-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

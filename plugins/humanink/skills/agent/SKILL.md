@@ -3,7 +3,6 @@ name: agent
 description: "Agente literario — prepara la query letter (el correo de presentación a editoriales), el briefing editorial completo (sinopsis con spoilers, público, títulos comparables, juicio literario y perspectivas comerciales) y un Excel de seguimiento con al menos diez editoriales del género, con contactos y columnas para seguir cada envío."
 allowed-tools: Bash, Read, Write
 argument-hint: "[ruta del proyecto] [--query] [--briefing] [--publishers] [--all]"
-disable-model-invocation: true
 model: sonnet
 effort: medium
 context: fork
@@ -13,7 +12,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.4-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**
