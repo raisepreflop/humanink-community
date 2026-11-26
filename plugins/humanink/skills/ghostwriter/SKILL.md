@@ -3,6 +3,7 @@ name: ghostwriter
 description: "Escritor fantasma — escribe, reescribe o amplía capítulos siguiendo todos los documentos del proyecto. Cuatro modos de trabajo, pasada anti-IA integrada, control de cambios en Word y versionado automático."
 allowed-tools: Bash, Read, Write
 argument-hint: "[modo] [capítulo] [ruta] [--goal \"texto\"] [--section \"identificador\"]"
+disable-model-invocation: true
 model: opus
 effort: high
 context: fork
@@ -12,7 +13,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.6-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

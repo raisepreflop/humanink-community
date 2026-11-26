@@ -3,6 +3,7 @@ name: agenda
 description: "Agenda — convierte la conversación en eventos de calendario, borradores de correo y listas de tareas usando los conectores de Google (Calendar y Gmail) CUANDO el autor los tenga autorizados en Claude. «Ponme esto en el calendario», «prepárame una respuesta para mi editora», «lleva los hitos del proyecto al calendario». Degrada con limpieza: si los conectores no están autorizados lo dice en una línea, explica dónde activarlos y ofrece una agenda en markdown. Nunca envía correo ni borra eventos —solo borradores y eventos nuevos, y siempre con confirmación explícita—. Úsalo cuando el autor pida agendar, recordar, poner algo en el calendario, redactar un correo u organizar su semana."
 allowed-tools: Read, Write, ToolSearch
 argument-hint: "ponme X en el calendario | borrador para Y | hitos al calendario"
+disable-model-invocation: true
 model: sonnet
 effort: low
 ---
@@ -10,7 +11,7 @@ effort: low
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.6-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

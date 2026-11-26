@@ -1,14 +1,14 @@
-# HumanInk Community — versión 2.3.5-club
+# HumanInk Community — versión 2.3.6-club
 
 Esta es la edición **Community** de HumanInk para miembros de Escritores Aumentados.
 Aquí tienes, en claro, **qué incluye** y **qué no** — para que sepas exactamente qué has instalado.
 
-> **Versión:** `2.3.5-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
+> **Versión:** `2.3.6-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
 > `-club` la identifica. Se actualiza sola desde el catálogo (o pulsa Sincronizar).
 
 ## Qué cambia en esta versión
 
-- En Cowork para Windows, 20 colaboradores no aparecían (`/humanink:reader`, `editor`, `coach`, `copyeditor`…) y Claude decía que no estaban instalados. Hemos quitado lo que los escondía: ahora deberían salir los 27. Lo demás no cambia: cada colaborador hace lo mismo que en la 2.3.4. Una diferencia pequeña: si le pides a Claude algo con tus palabras («léete mi novela»), ahora puede proponerte el colaborador que toca.
+- Volvemos a la 2.3.4. La 2.3.5 cambió cómo se presentan 20 colaboradores en Cowork, y en algunos equipos HumanInk dejó de salir al escribir «/». Esta versión es la 2.3.4 tal cual, con número nuevo para que Cowork la instale. Cada colaborador hace lo mismo que antes.
 
 ## Lo que incluye
 

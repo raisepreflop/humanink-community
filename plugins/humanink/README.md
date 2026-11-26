@@ -1,6 +1,6 @@
 # HumanInk Community
 
-`v2.3.5-club`
+`v2.3.6-club`
 
 **The editorial suite for Escritores Aumentados members.**
 

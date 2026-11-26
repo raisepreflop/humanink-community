@@ -3,6 +3,7 @@ name: projects
 description: "Cartera de proyectos — un panel HTML vivo con todos los proyectos de escritura del autor (libros, series, lanzamientos, cursos). Mantiene un proyectos.json sencillo y repinta un panel autocontenido con una ficha por proyecto (estado, área, próximo hito) y un Gantt en SVG con la línea de hoy. Se actualiza HABLANDO — «añade el proyecto X», «marca el hito Y como hecho», «retrasa Z una semana» — sin formularios ni herramientas externas. Úsalo cuando el autor quiera ver, planificar o actualizar sus proyectos, su cartera, su hoja de ruta, sus hitos o el Gantt."
 allowed-tools: Bash, Read, Write, Edit
 argument-hint: "[carpeta del proyecto]"
+disable-model-invocation: true
 model: sonnet
 effort: low
 ---
@@ -10,7 +11,7 @@ effort: low
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.5-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.6-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**
