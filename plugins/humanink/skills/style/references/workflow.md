@@ -8,53 +8,41 @@ The user has indicated: $ARGUMENTS
 
 ---
 
-## 1. Gather the material
+## 1. Gather the material: the project, what kind of book it is, and a sample of the author's prose
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
-echo "Folder: $CARPETA"
-ls "$CARPETA"
+echo "Folder: $CARPETA · flags: ${FLAGS:-(none)}"
+case " $FLAGS " in *" --informe "*) echo ">>> MODO INFORME: lee references/informe.md y ejecútalo EN LUGAR de este fichero. No sigas aquí."; exit 0;; esac
+bash "$ROOT/scripts/hi-context.sh" "$FOLDER"
+python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
+echo "=== MANUSCRIPT ==="
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --muestra 8000 --a /tmp/humanink/manuscrito-estilo.txt
 ```
+
+**If the block says `MODO INFORME`**, the author asked for the comparative **style report**, not the guide: read `references/informe.md` (next to this file) and execute it in full instead of this workflow.
 
 ---
 
 ## 2. Read the project documents
 
-Read in this order of priority:
+The context loader above printed, if they exist (the `.md`, or its Word when the `.md` is gone):
 
 **Author profile:**
-- `perfil-autor.md` — reference authors, untouchable zones, things they hate, things they admire
+- `perfil-autor` — reference authors, untouchable zones, things they hate, things they admire
 
 **Project documents:**
-- `biblia.md` — genre, tone, universe, characters
-- `premisa.md` / `sinopsis.md` — the work's general register
+- `biblia` — genre, tone, universe, characters
+- `premisa` / `sinopsis` — the work's general register
 
-**Sample of the author's own writing** (the most valuable — top priority):
+**The OBRA block** says what kind of book this is (fiction or not, type, genre or essay class). The guide describes the author's voice, not the genre's, but the genre decides what counts as a fault: short clipped sentences are a virtue in a thriller and a tic in contemplative fiction; a list is fine in a business book. If it says **FALTA**, ask its three questions together with the reference questions of §3 (one turn, not two) and save the answer with the `guardar` command it prints.
 
-```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-ls "$CARPETA/capitulos/" 2>/dev/null
-ls "$CARPETA"/*.md "$CARPETA"/*.txt 2>/dev/null | grep -v "biblia\|premisa\|sinopsis\|estilo\|perfil\|escaleta"
-```
+**Sample of the author's own writing** (the most valuable — top priority): the MANUSCRIPT block saved about 8,000 words of the latest version of the manuscript — beginning, middle and end, never only the first chapter (the most polished and the least representative) — and listed the `Read` calls that cover it. **Do every one of them** before §4. It is the manuscript and nothing else: never the bible, a report or an old version.
 
-For `.docx`:
-```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-for f in "$CARPETA"/**/*.docx "$CARPETA"/*.docx; do
-  [ -f "$f" ] && python3 -X utf8 -c "
-import zipfile, re, sys
-z = zipfile.ZipFile(sys.argv[1])
-xml = z.read('word/document.xml').decode()
-text = re.sub(r'<[^>]+>', ' ', xml)
-print(' '.join(text.split())[:4000])
-" "$f" 2>/dev/null
-done
-```
-
-**If there is no sample of the author's own writing**, stop before continuing:
+**If there is no sample of the author's own writing** (the block warns «NO HAY MANUSCRITO»), stop before continuing:
 
 > "To generate a precise style guide I need at least one page of your real writing — a chapter, a fragment, whatever you have.
 >
@@ -212,7 +200,8 @@ short/medium/long mix, adverbs and parentheticals per thousand):
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" | grep -vF '(no previous chapters)' | while IFS= read -r f; do
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+python3 "$ROOT/scripts/hi-manuscrito.py" "$FOLDER" --lista | grep -vF '(no previous chapters)' | while IFS= read -r f; do
   python3 "$ROOT/scripts/ai-parser/prose_stats.py" "$f"
 done
 ```
@@ -379,15 +368,29 @@ Before delivering any generated text, verify:
 
 ## 6. Save to Word
 
-Write the generated content to `$CARPETA/estilo.md` using the Write tool.
+First, where it goes: the project folder (if the author gave the path of a file, the folder that holds it):
+
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+DEST="$FOLDER"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
+echo "Write the guide to: $DEST/estilo.md"
+```
+
+Write the generated content to that `estilo.md` using the Write tool.
 
 Then convert to Word:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/estilo.md" "$CARPETA/estilo.docx" "Style guide — $(basename $CARPETA)"
-[ $? -eq 0 ] && rm -f "$CARPETA/estilo.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/estilo.docx" ] && echo "✓ Word ready: $CARPETA/estilo.docx" || echo "✗ No se ha podido crear estilo.docx: el texto sigue en el .md de la misma carpeta."
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+DEST="$FOLDER"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
+python3 "$ROOT/scripts/md2docx.py" "$DEST/estilo.md" "$DEST/estilo.docx" "Style guide — $(basename "$DEST")"; HECHO=$?
+# El .md solo se borra si el Word salió, y no cuando otro lo necesita (HI_CONSERVAR_MD: el informe integrado).
+[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$DEST/estilo.md"
+[ "$HECHO" = 0 ] && [ -f "$DEST/estilo.docx" ] && echo "✓ Word ready: $DEST/estilo.docx" || echo "✗ No se ha podido crear estilo.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -423,6 +426,7 @@ At the end of each run, Claude estimates the tokens used and records the invocat
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 # Claude estimates the tokens before running this line:
 #   <tokens_in>  ≈ words of files read × 1.33
 #   <tokens_out> ≈ words of generated content × 1.33

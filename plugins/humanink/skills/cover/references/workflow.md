@@ -66,11 +66,13 @@ python3 -X utf8 -c "import PIL; print('✓ Pillow', PIL.__version__)" 2>/dev/nul
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
 echo "=== BIBLE ==="
 cat "$CARPETA/biblia.md" 2>/dev/null || echo "(no bible)"
 
 echo "=== BRIEFING / ANALYSIS ==="
-ANALISIS=$(ls "$CARPETA"/analisis-*.docx 2>/dev/null | sort -V | tail -1)
+ANALISIS=$(find "$CARPETA" -maxdepth 1 \( -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' \) ! -name '.*' ! -name '~*' -exec ls -t {} + 2>/dev/null | head -1)
 if [ -n "$ANALISIS" ]; then
   python3 -X utf8 -c "
 import zipfile, re, sys
@@ -94,6 +96,9 @@ else echo "(no blurb — run /humanink:copywriter --blurb first)"; fi
 echo "=== PAGE COUNT FROM TYPESETTING ==="
 PAGINAS_JSON=$(cat "$CARPETA/output/wrap-dimensiones.json" 2>/dev/null | python3 -X utf8 -c "import sys,json; d=json.load(sys.stdin); print(d.get('paginas',0))" 2>/dev/null || echo "0")
 echo "Pages detected in previous output: $PAGINAS_JSON"
+# Cada bloque es una shell nueva: las páginas del encargo se vuelven a leer aquí.
+[ -n "${PAGINAS:-}" ] || PAGINAS=$(printf '%s' "$ARGUMENTS" | grep -oE -- '--pages[[:space:]]+[0-9]+' | grep -oE '[0-9]+' | head -1)
+PAGINAS="${PAGINAS:-0}"
 [ "$PAGINAS" = "0" ] && PAGINAS=$PAGINAS_JSON
 echo "Pages to use: $PAGINAS"
 
@@ -381,6 +386,8 @@ low-res.
    ```bash
    [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
    ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+   [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+   PAGINAS="${PAGINAS:-<pages from step 1>}"; PAPEL="${PAPEL:-<white|cream|color, from step 1>}"
    python3 "$ROOT/skills/cover/scripts/compose-kdp-wrap.py" \
      --front "$CARPETA/<front.jpg>" --content "$CARPETA/back-cover.json" \
      --assets-dir "$CARPETA" --pages "$PAGINAS" --paper "$PAPEL" --trim 6x9 --dpi 600 \
@@ -391,7 +398,10 @@ low-res.
 in one, with bleed) built to KDP geometry. It fixes the page size but not an internal spine offset or
 a baked barcode.
    ```bash
+   [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
    ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+   [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+   PAGINAS="${PAGINAS:-<pages from step 1>}"; PAPEL="${PAPEL:-<white|cream|color, from step 1>}"
    python3 "$ROOT/skills/cover/scripts/gen-kdp-wrap.py" --wrap "$CARPETA/<wrap.png>" \
      --pages "$PAGINAS" --paper "$PAPEL" --trim 6x9 --dpi 600 \
      --out "$CARPETA/output/kdp-wrap" --slug "<book-slug>" --sharpen
@@ -405,27 +415,41 @@ KDP → Paperback → Cover → "Upload your own cover file".
 
 ---
 
-## 7. MODE: ebook — ebook cover JPG
+## 7. MODE: ebook — ebook cover (HTML template → JPG)
 
 The ebook cover is **only the front cover** (no back cover or spine). The dimensions are 1600 × 2560 px (KDP ebook standard, 1:1.6 ratio in portrait).
+
+**This block does NOT make a JPG.** It copies a template with placeholder text (`BOOK TITLE`,
+`AUTHOR NAME` and an empty image box). Never tell the author the ebook cover is ready.
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 # Generate the ebook cover as a standalone HTML
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+SALE="$CARPETA/output/portada-ebook.html"
 mkdir -p "$CARPETA/output"
-cp "$ROOT/skills/cover/scripts/templates/portada-ebook.html" "$CARPETA/output/portada-ebook.html"
-
-echo "✓ Ebook cover HTML: $CARPETA/output/portada-ebook.html"
+if [ -f "$SALE" ]; then echo "Ya existe $SALE: se deja como está."
+elif cp "$ROOT/skills/cover/scripts/templates/portada-ebook.html" "$SALE"; then echo "✓ Ebook cover HTML: $SALE"
+else echo "✗ No se ha podido crear portada-ebook.html en $CARPETA/output"; fi
 echo ""
-echo "📱 To convert to JPG (1600 × 2560 px):"
-echo "   Option 1 — Chrome: Open portada-ebook.html → Ctrl+Shift+I → Device toolbar → Custom 1066×1706 → Screenshot"
-echo "   Option 2 — ImageMagick: convert -density 150 portada-ebook.html -resize 1600x2560 portada-ebook.jpg"
-echo "   Option 3 — Canva: use the concept specifications and export as JPG 1600×2560"
+echo "📱 There is no JPG yet: this is a template. To get the JPG:"
+echo "   1. Open portada-ebook.html in Chrome and check title, author and image."
+echo "   2. DevTools (F12, or Cmd+Option+I on Mac) → device toolbar → Responsive 576 × 922; in its ⋮ menu, 'Add device pixel ratio' → 3."
+echo "   3. Same ⋮ menu → 'Capture screenshot': you get a PNG of about 1728 × 2766."
+echo "   4. Open that PNG and export it as JPG (on Mac: Preview → File → Export)."
+echo "   Or build it in Canva with the concept specifications and export a 1600 × 2560 JPG."
 echo ""
-echo "⚠ KDP ebook: minimum 625px on the shortest side · 1:1.6 ratio · JPG or TIFF"
-echo "   Ideal: 2560 × 1600 px landscape or 1600 × 2560 portrait"
+echo "⚠ KDP ebook: JPG or TIFF · portrait, 1:1.6 · recommended 1600 × 2560 px (shortest side 625 px minimum)"
 ```
+
+**After the block:**
+- If it has just created the file (`✓ Ebook cover HTML`), fill it in with Edit before you mention it:
+  the real title in `BOOK TITLE` and the real author in `AUTHOR NAME`. If you do not know one, write
+  `[ESCRIBE AQUÍ: el título]` or `[ESCRIBE AQUÍ: tu nombre]`; never invent it. If the front image is
+  already in the project folder, replace the whole `<div class="img-placeholder">…</div>` line with
+  `<img class="ebook-img" src="../<file name>" alt="">`; if it is not, leave the box and say so.
+- If it says the file already existed, do not edit it: it may carry the author's own changes.
 
 ---
 
@@ -450,18 +474,16 @@ After running all active modes, show this clear summary:
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-🖼️ **5 cover concepts generated** (if --concepts)
+🖼️ **3 cover concepts generated** (if --concepts)
    · [1] [Name] — [strategy in 3 words]
    · [2] [Name] — [...]
    · [3] [Name] — [...]
-   · [4] [Name] — [...]
-   · [5] [Name] — [...]
    → Recommended: Concept [N] — "[Name]"
 
 📁 **Generated files** (if --wrap / --ebook)
    output/kdp-wrap/<slug>-wrap-final.pdf  — KDP-ready print wrap (deterministic, 600 DPI)
    output/kdp-wrap/<slug>-wrap-proof.png  — proof guide (trim/spine/safe/barcode overlays)
-   output/portada-ebook.html              — ebook cover (1:1.6 ratio)
+   output/portada-ebook.html              — ebook cover TEMPLATE (not a JPG yet; 1:1.6)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -486,5 +508,6 @@ ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; 
 # Claude estimates the tokens before running this block:
 #   tokens_in  ≈ words of read files × 1.33
 #   tokens_out ≈ words of generated content × 1.33
-bash "$ROOT/scripts/hi-log.sh" awos-portadista "Cover Designer (13)" "${CARPETA:-$(pwd)}" "${MODO:---default}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+# La carpeta, vacía: hi-log.sh la saca de la orden. Con $(pwd) el uso se apuntaba a otra carpeta.
+bash "$ROOT/scripts/hi-log.sh" awos-portadista "Cover Designer (13)" "${CARPETA:-}" "${MODO:---default}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```

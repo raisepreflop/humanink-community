@@ -12,7 +12,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.6-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.0-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**
@@ -83,13 +83,17 @@ Cita las primeras palabras de cada una para que el autor las reconozca.
 
 ## 4. Informe (si el autor lo pide, o con `--informe`)
 
-Escribe el markdown y conviértelo:
+Escribe el markdown en la carpeta del libro (`comparativa-<A>-<B>.md`), pon su ruta completa en `OUT_MD` y conviértelo:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Comparativa de builds"
-[ $? -eq 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
+OUT_MD="${OUT_MD:-<ruta completa del .md que acabas de escribir>}"
+OUT_DOCX="${OUT_DOCX:-${OUT_MD%.md}.docx}"
+[ -f "$OUT_MD" ] || { echo "✗ No encuentro el informe «${OUT_MD}»: pon su ruta en OUT_MD y repite este bloque."; exit 1; }
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Comparativa de builds"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear $OUT_DOCX: el texto sigue en el .md."
 bash "$ROOT/scripts/hi-log.sh" awos-comparador "Comparador de builds" "$(dirname "$OUT_DOCX")" "${MODE:---par}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```
 
@@ -103,14 +107,11 @@ Estructura del informe:
 ## Fase por fase            (sólo en modo --serie)
 ```
 
-## Subir la telemetría (solo en `--serie`)
+## La telemetría (solo en `--serie`)
 
 Al terminar una serie, el script deja `telemetria/v*.json` y `telemetria/global.json` en la carpeta.
 En esta edición la telemetría **no se sube a ningún sitio**: los ficheros se quedan en la carpeta
 del libro y son los que lee HumanInk Studio. No hay conector que llamar ni nada que avisar.
-
-**Viajan métricas y posiciones, nunca texto.** El servidor recorta las primeras palabras de cada
-pasaje y reduce los nombres de fichero a su marca de versión, porque llevan las siglas del libro.
 
 ## Reglas
 

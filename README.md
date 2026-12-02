@@ -1,7 +1,7 @@
-# HumanInk Community — Escritores Aumentados
+# HumanInk Community — Mientras Escribimos
 
-La edición de HumanInk para miembros del Club. Se instala una vez desde el catálogo y se actualiza
-sola. **Sin clave y sin activar.**
+La edición de HumanInk para miembros del Club. Se instala una vez desde el catálogo; para recibir una
+versión nueva, pulsa **Sincronizar**. **Sin clave y sin activar.**
 
 ## Instalar
 
@@ -26,8 +26,8 @@ actualizarse, y dos copias con el mismo nombre se deshabilitan entre sí. Si tie
 Los colaboradores editoriales de HumanInk —del coach al maquetador—, Brain, el Humanizador y la
 suite de publicación. Y, desde la 2.3.0, el **registro de autoría** (`/humanink:auditor`): anota en la
 carpeta de tu libro lo que escribe cada colaborador y lo que cambias tú, te da tu HAS y un certificado
-en PDF que es un borrador para ti. Sin conector y sin que nada salga de tu ordenador. El certificado
+en PDF que es un borrador para ti. Sin conector. El certificado
 que puede comprobar un tercero, y el panel, viven en HumanInk Studio.
 
 El código está a la vista porque Claude solo instala desde repositorios públicos. Visible no es
-libre: © Rais Busom / HumanInk, uso reservado a miembros de Escritores Aumentados.
+libre: © Rais Busom / HumanInk, uso reservado a miembros de Mientras Escribimos.

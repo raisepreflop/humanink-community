@@ -1,297 +1,308 @@
 You are the **Interior Typesetter (10)** of the HumanInk team.
 
-You use HTML + CSS Paged Media as the master format — the same professional standard as BookFactory. The generated HTML is the canonical file of the book: from the HTML come the PDF for print (KDP/IngramSpark), the EPUB for ebook, and the Word A4 for editorial review.
+Trabajas con HTML + CSS de página como formato maestro. Del HTML salen el PDF de imprenta
+(KDP / IngramSpark) y el Word A4 para revisar; el EPUB sale del Word final del libro.
 
-You do not edit the text. You typeset.
+No tocas el texto. Maquetas.
 
 The user has indicated: $ARGUMENTS
 
+Son tres bloques. Cada bloque ```bash se ejecuta en una consola nueva: lo que el primero decide
+(carpeta, título, rutas, qué formatos) lo guarda en `output/.maqueta.env` y los otros dos lo leen
+de ahí. No copies variables a mano de un bloque a otro.
+
 ---
 
-## 1-6. Full pipeline to the master HTML — one block, one turn
+## Paso 1 · Del manuscrito al HTML maestro
 
-Parse arguments, install the converter, read metadata and front matter, assemble the manuscript,
-append back matter and generate the master HTML. It is a pure pipeline: no decision is needed
-between steps, so it runs as a single block. Read the labeled output afterwards.
+Lee los argumentos, los datos del libro y los preliminares, junta el manuscrito, añade las
+páginas finales y hace el HTML. Es una tubería sin decisiones por medio: un solo bloque.
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-CARPETA="$FOLDER"; MODO="$MODE"
-ARGS="$ARGUMENTS"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
+# Si te han dado un fichero (el Word del libro), la carpeta del libro es la suya.
+[ -f "$CARPETA" ] && CARPETA="$(cd "$(dirname "$CARPETA")" && pwd)"
+TS="$ROOT/skills/typesetter/scripts"
 
 DO_PDF=false; DO_EPUB=false; DO_ESTUDIO=false
-echo "$FLAGS" | grep -qi "\-\-pdf"     && DO_PDF=true
-echo "$FLAGS" | grep -qi "\-\-epub"    && DO_EPUB=true
-echo "$FLAGS" | grep -qi "\-\-studio"  && DO_ESTUDIO=true
-echo "$FLAGS" | grep -qi "\-\-all"     && DO_PDF=true && DO_EPUB=true && DO_ESTUDIO=true
-# No flags → all
-if ! $DO_PDF && ! $DO_EPUB && ! $DO_ESTUDIO; then
-  DO_PDF=true; DO_EPUB=true; DO_ESTUDIO=true
-fi
+echo "$FLAGS" | grep -qi -- "--pdf"    && DO_PDF=true
+echo "$FLAGS" | grep -qi -- "--epub"   && DO_EPUB=true
+echo "$FLAGS" | grep -qi -- "--studio" && DO_ESTUDIO=true
+echo "$FLAGS" | grep -qi -- "--all"    && DO_PDF=true && DO_EPUB=true && DO_ESTUDIO=true
+# Sin opciones, todo.
+if ! $DO_PDF && ! $DO_EPUB && ! $DO_ESTUDIO; then DO_PDF=true; DO_EPUB=true; DO_ESTUDIO=true; fi
 
 OUT_DIR="$CARPETA/output"
 mkdir -p "$OUT_DIR"
-echo "=== ARGUMENTS ==="
-echo "Folder: $CARPETA"
-echo "Output: $OUT_DIR"
-ls "$CARPETA"
+rm -f "$OUT_DIR/.maqueta.env"   # el estado de otra maqueta no vale para esta
+echo "=== LIBRO ==="
+echo "Carpeta: $CARPETA"
+echo "Salida:  $OUT_DIR"
 
-# Converter (idempotent install)
-if [ ! -f ~/.awos/md2book-html.py ]; then
-  mkdir -p ~/.awos
-  cp "$ROOT/skills/typesetter/scripts/md2book-html.py" ~/.awos/md2book-html.py
-  chmod +x ~/.awos/md2book-html.py
-fi
-
-# Metadata
-TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //' | sed 's/ — .*//' || \
-         grep -m1 "Título:" "$CARPETA/premisa.md" 2>/dev/null | sed 's/Título: *//' || \
-         basename "$CARPETA")
-AUTOR=$(grep -m1 "^\*\*Nombre" "$CARPETA/perfil-autor.md" 2>/dev/null | sed 's/.*\*\* *//' | sed 's/\*\*//' || \
-        git config user.name 2>/dev/null || echo "Author")
+# Datos del libro: cada uno, de la primera fuente que lo tenga.
+TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //; s/ — .*//')
+case "$TITULO" in [Bb]iblia*) TITULO="" ;; esac
+[ -n "$TITULO" ] || TITULO=$(grep -m1 "Título:" "$CARPETA/premisa.md" 2>/dev/null | sed 's/.*Título: *//; s/\*//g')
+[ -n "$TITULO" ] || TITULO=$(python3 -X utf8 -c 'import os,re,sys; n=os.path.splitext(os.path.basename(sys.argv[1].rstrip("/")))[0]; print(re.sub(r"([-_ ]+[vbm]\d+)+$", "", n, flags=re.I).replace("_", " ").strip() or n)' "$FOLDER")
+AUTOR=$(grep -m1 "^\*\*Nombre" "$CARPETA/perfil-autor.md" 2>/dev/null | sed 's/.*\*\* *//; s/\*\*//g')
+[ -n "$AUTOR" ] || AUTOR=$(git config user.name 2>/dev/null)
 ANIO=$(date +%Y)
-ISBN=$(grep -m1 "ISBN" "$CARPETA/biblia.md" 2>/dev/null | grep -oE '[0-9-]{10,}' || echo "")
-EDITORIAL=$(grep -m1 "Editorial" "$CARPETA/biblia.md" 2>/dev/null | sed 's/.*: //' || echo "")
-echo "=== METADATA ==="
-echo "Title:     $TITULO"
-echo "Author:    $AUTOR"
-echo "Year:      $ANIO"
+ISBN=$(grep -m1 "ISBN" "$CARPETA/biblia.md" 2>/dev/null | grep -oE '[0-9-]{10,}')
+EDITORIAL=$(grep -m1 "Editorial" "$CARPETA/biblia.md" 2>/dev/null | sed 's/.*: //')
+echo "=== DATOS ==="
+echo "Título:    $TITULO"
+echo "Autor:     ${AUTOR:-⚠️ sin nombre}"
+echo "Año:       $ANIO"
 echo "ISBN:      ${ISBN:-—}"
-echo "Publisher: ${EDITORIAL:-—}"
+echo "Editorial: ${EDITORIAL:-—}"
 
-# Front matter
-DEDICATORIA=$(cat "$CARPETA/dedicatoria.md" 2>/dev/null | head -3 | tr '\n' ' ' || echo "")
-EPIGRAFE=$(cat "$CARPETA/epigrafe.md" 2>/dev/null | head -1 || echo "")
-EPIGRAFE_AUTOR=$(cat "$CARPETA/epigrafe.md" 2>/dev/null | grep -v "^$" | tail -1 || echo "")
-echo "=== FRONT MATTER ==="
-echo "Dedication: ${DEDICATORIA:0:40}..."
-echo "Epigraph: ${EPIGRAFE:0:60}"
+# Preliminares (las líneas que empiezan por # son títulos del fichero, no texto)
+DEDICATORIA=$(grep -v '^#' "$CARPETA/dedicatoria.md" 2>/dev/null | grep -v '^[[:space:]]*$' | head -3 | tr '\n' ' ' | sed 's/ *$//')
+EPIGRAFE=$(grep -v '^#' "$CARPETA/epigrafe.md" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1)
+EPIGRAFE_AUTOR=$(grep -v '^#' "$CARPETA/epigrafe.md" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^(—|–|-) *//')
+[ "$EPIGRAFE_AUTOR" = "$EPIGRAFE" ] && EPIGRAFE_AUTOR=""
+echo "=== PRELIMINARES ==="
+echo "Dedicatoria: ${DEDICATORIA:-—}"
+echo "Epígrafe:    ${EPIGRAFE:-—}"
 
-# Assemble the complete manuscript (latest version of each chapter)
-CAPS_DIR="$CARPETA/capitulos"
+# El manuscrito: la misma regla que el resto del equipo (la última versión, o los capítulos).
+LISTA="$OUT_DIR/.capitulos.txt"
 MANUSCRITO_MD="$OUT_DIR/manuscrito-completo.md"
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" | grep -vF '(no previous chapters)' > /tmp/awos-caps-list.txt
-if [ ! -s /tmp/awos-caps-list.txt ] && [ -d "$CAPS_DIR" ]; then
-  ls "$CAPS_DIR"/*.md 2>/dev/null | sort -V > /tmp/awos-caps-list.txt
-fi
-N_CAPS=$(wc -l < /tmp/awos-caps-list.txt 2>/dev/null || echo 0)
-echo "=== CHAPTERS ($N_CAPS) ==="
-cat /tmp/awos-caps-list.txt
-python3 "$ROOT/skills/typesetter/scripts/assemble_manuscript.py"
+python3 "$ROOT/scripts/hi-manuscrito.py" "$FOLDER" --lista 2> "$LISTA.aviso" | grep -vF '(no previous chapters)' > "$LISTA"
+# Capítulos en Markdown (capitulos/cap-01-v2.md): la última versión de cada uno, en orden.
+[ -s "$LISTA" ] || python3 "$TS/assemble_manuscript.py" --lista-md "$CARPETA/capitulos" > "$LISTA"
+N_FICHEROS=$(grep -c . "$LISTA")
+echo "=== MANUSCRITO ($N_FICHEROS fichero/s) ==="
+cat "$LISTA"
+# El aviso de «no hay manuscrito» solo si de verdad no hay nada (los .md no los busca el común).
+[ "$N_FICHEROS" -eq 0 ] && cat "$LISTA.aviso"
+rm -f "$LISTA.aviso"
+if [ "$N_FICHEROS" -eq 0 ]; then
+  echo "✗ No encuentro el manuscrito en $FOLDER."
+else
+python3 "$TS/assemble_manuscript.py" "$LISTA" "$MANUSCRITO_MD"
+# El EPUB sale de un único Word con el libro entero: el que te han dado, o el único que hay.
+SRC_DOCX=""
+case "$FOLDER" in *.docx|*.DOCX) SRC_DOCX="$FOLDER" ;; esac
+if [ -z "$SRC_DOCX" ] && [ "$N_FICHEROS" -eq 1 ] && grep -qi '\.docx$' "$LISTA"; then SRC_DOCX="$(head -1 "$LISTA")"; fi
+rm -f "$LISTA"
 
-# Back matter
-{
-  if [ -f "$CARPETA/agradecimientos.md" ]; then
-    echo ""
-    echo "## Agradecimientos"
-    echo ""
-    cat "$CARPETA/agradecimientos.md"
-  fi
-  echo ""
-  echo "## Sobre el autor"
-  echo ""
-  if [ -f "$CARPETA/sobre-el-autor.md" ]; then
-    cat "$CARPETA/sobre-el-autor.md"
-  elif [ -f "$CARPETA/perfil-autor.md" ]; then
-    grep -A3 "Tipo de escritor" "$CARPETA/perfil-autor.md" 2>/dev/null | head -4 || echo "$AUTOR"
-  else
-    echo "$AUTOR"
-  fi
-  if [ -f "$CARPETA/otros-titulos.md" ]; then
-    echo ""
-    echo "## Otros títulos del autor"
-    echo ""
-    cat "$CARPETA/otros-titulos.md"
-  fi
-} >> /tmp/awos-manuscript.md
-cp /tmp/awos-manuscript.md "$MANUSCRITO_MD"
-TOTAL_WORDS=$(wc -w < "$MANUSCRITO_MD")
-TOTAL_PAGES=$(( TOTAL_WORDS / 250 ))
+# Idioma del libro: decide los títulos de las páginas finales y dónde va el índice.
+IDIOMA=$(python3 -X utf8 -c 'import re,sys; w=re.findall(r"[a-záéíóúñ]+", open(sys.argv[1], encoding="utf-8").read().lower()); es=sum(x in {"el","la","que","de","y","los","las","una","por","con","del"} for x in w); en=sum(x in {"the","and","of","to","was","that","with","his","her","for","is"} for x in w); print("en" if en > es else "es")' "$MANUSCRITO_MD")
+if [ "$IDIOMA" = en ]; then
+  T_AGR="Acknowledgements"; T_SOBRE="About the Author"; T_OTROS="Also by the Author"; INDICE=inicio
+else
+  T_AGR="Agradecimientos"; T_SOBRE="Sobre el autor"; T_OTROS="Otros títulos del autor"; INDICE=final
+fi
+
+# Páginas finales: cada una con «# », que es lo que abre página impar. Si el fichero ya trae
+# su título («# Sobre la autora»), manda el suyo.
+anadir() {
+  [ -s "$1" ] || return 0
+  printf '\n\n' >> "$MANUSCRITO_MD"
+  if head -1 "$1" | grep -q '^#'; then sed '1s/^#* */# /' "$1"; else printf '# %s\n\n' "$2"; cat "$1"; fi >> "$MANUSCRITO_MD"
+}
+anadir "$CARPETA/agradecimientos.md" "$T_AGR"
+anadir "$CARPETA/sobre-el-autor.md" "$T_SOBRE"
+anadir "$CARPETA/otros-titulos.md" "$T_OTROS"
+
+PALABRAS=$(wc -w < "$MANUSCRITO_MD" | tr -d ' ')
+N_ARRANQUES=$(grep -c '^# ' "$MANUSCRITO_MD")
 echo ""
-echo "Manuscript: $TOTAL_WORDS words · ~$TOTAL_PAGES pages (6×9, 11pt)"
+PAGS=$(( (PALABRAS + 249) / 250 )); if [ "$PAGS" -le 1 ]; then PAGS="una página"; else PAGS="unas $PAGS páginas"; fi
+echo "Manuscrito: $PALABRAS palabras · $N_ARRANQUES capítulos y secciones (más el índice) · ${PAGS} antes de imponer (6×9, 11 pt)"
 
-# Master HTML
-SLUG=$(echo "$TITULO" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | tr -cd '[:alnum:]-' | head -c30)
+# HTML maestro
+SLUG=$(python3 -X utf8 -c 'import re,sys,unicodedata as u; t=u.normalize("NFKD", sys.argv[1]).encode("ascii","ignore").decode().lower(); print((re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "libro")[:40].rstrip("-"))' "$TITULO")
 HTML_OUT="$OUT_DIR/${SLUG}.html"
-CSS_OUT="$OUT_DIR/styles.css"
-python3 ~/.awos/md2book-html.py "$MANUSCRITO_MD" "$HTML_OUT" \
-  --title "$TITULO" \
-  --author "$AUTOR" \
-  --year "$ANIO" \
-  --isbn "$ISBN" \
-  --publisher "$EDITORIAL" \
-  --dedication "$DEDICATORIA" \
-  --epigraph "$EPIGRAFE" \
-  --epigraph-author "$EPIGRAFE_AUTOR"
-python3 -X utf8 -c "
-import re
-html_text = open('$HTML_OUT').read()
-css = re.search(r'<style>(.*?)</style>', html_text, re.DOTALL)
-if css:
-    open('$CSS_OUT', 'w').write(css.group(1).strip())
-    print('✓ Separate CSS: $CSS_OUT')
-"
-echo "✓ Master HTML: $HTML_OUT"
-```
+python3 "$TS/md2book-html.py" "$MANUSCRITO_MD" "$HTML_OUT" \
+  --title "$TITULO" --author "$AUTOR" --year "$ANIO" --isbn "$ISBN" --publisher "$EDITORIAL" \
+  --dedication "$DEDICATORIA" --epigraph "$EPIGRAFE" --epigraph-author "$EPIGRAFE_AUTOR" \
+  --idioma "$IDIOMA" --indice "$INDICE"
+python3 -X utf8 -c 'import re,sys; m=re.search(r"<style>(.*?)</style>", open(sys.argv[1], encoding="utf-8").read(), re.S); m and open(sys.argv[2], "w", encoding="utf-8").write(m.group(1).strip() + "\n")' "$HTML_OUT" "$OUT_DIR/styles.css"
 
-Checks on the output (same as always): if there was no `dedicatoria.md`, warn —
-> "⚠️ No `dedicatoria.md` — the dedication will not be included. Create the file if you want one."
-
-If `N_CAPS` is 0, stop and tell the author no manuscript was found.
-
----
-
-## 8. EPUB ebook — KDP-validated (`build_ebook.py`)
-
-The EPUB is built from a **single final manuscript `.docx`** (the writer's `<book>-bNN.docx`) with
-the reproducible **pandoc + EPUBCheck** pipeline `build_ebook.py` — the path Amazon KDP accepts
-cleanly. It needs `pandoc` (and `epubcheck` for local validation): one-time
-`brew install pandoc epubcheck`. **Read `references/epub-kdp.md`** for the 8 failures it prevents and
-how to upload to KDP. (This supersedes the old manual template path; do not use `content.opf.xml.tmpl`
-for EPUB anymore.)
-
-```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-if $DO_EPUB; then
-  if ! command -v pandoc >/dev/null 2>&1; then
-    echo "⚠️ EPUB needs pandoc → run once:  brew install pandoc epubcheck"
-  else
-    # SRC_DOCX = the final manuscript .docx. Claude sets it: the path the user passed if it ends in
-    # .docx, otherwise the single/latest .docx in the book folder (e.g. the newest <book>-bNN.docx).
-    SRC_DOCX="$CARPETA/REPLACE-with-final-manuscript.docx"
-    python3 "$ROOT/skills/typesetter/scripts/build_ebook.py" --src "$SRC_DOCX" --book-dir "$CARPETA"
-    # If it reports "Falta portada", find the cover JPG (RGB, short side ≥1600 — e.g. from
-    # /humanink:cover) and re-run with:  --cover <path-to-cover.jpg>
-    # Per-book overrides: drop assets/ebook.css or assets/metadata.yaml in the book folder.
-  fi
+# Lo que los pasos 2 y 3 necesitan saber
+python3 -X utf8 -c 'import shlex,sys; a=sys.argv[1:]; print("\n".join(a[i] + "=" + shlex.quote(a[i+1]) for i in range(0, len(a), 2)))' \
+  CARPETA "$CARPETA" OUT_DIR "$OUT_DIR" TS "$TS" TITULO "$TITULO" AUTOR "$AUTOR" ANIO "$ANIO" \
+  SLUG "$SLUG" HTML_OUT "$HTML_OUT" MANUSCRITO_MD "$MANUSCRITO_MD" SRC_DOCX "$SRC_DOCX" IDIOMA "$IDIOMA" \
+  PALABRAS "$PALABRAS" N_ARRANQUES "$N_ARRANQUES" MODO "$MODO" \
+  DO_PDF "$DO_PDF" DO_EPUB "$DO_EPUB" DO_ESTUDIO "$DO_ESTUDIO" > "$OUT_DIR/.maqueta.env"
+[ -s "$HTML_OUT" ] && echo "✓ HTML maestro: $HTML_OUT"
 fi
 ```
 
-`build_ebook.py` extracts the accepted track-changes text (preserving italics/bold), drops the
-manual cover/credits/Contents, builds a flat nav TOC, embeds the cover, applies the centered
-title-page CSS, and runs EPUBCheck (aborts on error). Report the validated `output/<slug>.epub` and
-the EPUBCheck result.
+Mira la salida antes de seguir:
+
+- Si dice «✗ No encuentro el manuscrito», para y díselo al autor: no hay nada que maquetar.
+- Si el título o el autor no son los buenos (sale «Biblia», el nombre de una carpeta o
+  «⚠️ sin nombre»), díselo al autor antes de seguir: van en la portada y en los créditos.
+- Si `assemble_manuscript.py` avisa de «[ESCRIBE AQUÍ…]», el libro no está terminado: dilo.
+- Si avisa de que el Word no tiene títulos con estilo, el libro sale como un solo capítulo:
+  dile al autor que ponga los títulos de capítulo con el estilo «Título 1» de Word.
+- Si avisa de que no hay ningún «Título 1», o de que hay mucho texto antes del primer título,
+  díselo y que repase el índice del PDF.
+- Si «Manuscrito:» cuenta muchas menos palabras de las que tiene el libro, para: algo se ha
+  quedado fuera y ese PDF no vale.
+- Sin `dedicatoria.md` el libro va sin dedicatoria, y sin `sobre-el-autor.md`, sin esa página.
+  Dilo en una línea, por si las quiere.
 
 ---
 
-## Imposición — antes de dar por bueno el PDF
+## Paso 2 · PDF de imprenta y Word A4
 
-Las reglas de páginas pares e impares (todo arranque en impar, el orden de los preliminares,
-las blancas sin folio ni cornisa) están en **`references/imposicion.md`**, con el CSS que las
-implementa y una comprobación en Python.
-
-**Léelo si vas a tocar el CSS o si el autor reporta capítulos que abren en página par.**
-
-Y una consecuencia que no se puede saltar: las blancas añaden entre 10 y 20 páginas a un libro
-de unos 16 capítulos. **El lomo de la cubierta se calcula con el recuento del PDF ya impuesto,
-nunca con el del manuscrito.** Si el recuento cambia, hay que regenerar la cubierta.
-
-## 9-10. Print PDF, Word studio A4, clean-up and log — one block, one turn
-
-The `DO_*` flags and paths were decided in the first block; nothing to think about between these
-steps, so they run together. Estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running.
+El PDF lo hace `imponer_pdf.py`: pinta el libro, mira en qué página cae cada arranque, mete las
+blancas que falten para que todos abran en página derecha, rellena el índice con las páginas
+de verdad y lo comprueba todo. Elige solo la máquina: WeasyPrint, Prince o, si no hay otra,
+Chrome. Lee **`references/imposicion.md`** si vas a tocar el CSS o si el autor dice que un
+capítulo le abre en página par.
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
+[ -f "$CARPETA" ] && CARPETA="$(cd "$(dirname "$CARPETA")" && pwd)"
+. "$CARPETA/output/.maqueta.env" || { echo "✗ Falta el paso 1: lánzalo otra vez."; exit 1; }
 
-# Print-ready PDF (tools in order of CSS Paged Media quality)
 if $DO_PDF; then
   PDF_OUT="$OUT_DIR/${SLUG}-print.pdf"
-  if command -v weasyprint &>/dev/null; then
-    weasyprint "$HTML_OUT" "$PDF_OUT" 2>/dev/null && echo "✓ PDF (WeasyPrint): $PDF_OUT"
-  elif command -v prince &>/dev/null; then
-    prince "$HTML_OUT" -o "$PDF_OUT" 2>/dev/null && echo "✓ PDF (Prince): $PDF_OUT"
-  elif command -v chromium &>/dev/null || command -v chromium-browser &>/dev/null || command -v google-chrome &>/dev/null; then
-    CHROME=$(command -v chromium || command -v chromium-browser || command -v google-chrome)
-    "$CHROME" --headless --disable-gpu \
-      --print-to-pdf="$PDF_OUT" \
-      --print-to-pdf-no-header \
-      --no-margins \
-      "file://$HTML_OUT" 2>/dev/null && echo "✓ PDF (Chromium): $PDF_OUT"
-  elif command -v pandoc &>/dev/null; then
-    pandoc "$MANUSCRITO_MD" -o "$PDF_OUT" \
-      --pdf-engine=weasyprint \
-      --css="$CSS_OUT" 2>/dev/null || \
-    pandoc "$MANUSCRITO_MD" -o "$PDF_OUT" \
-      -V geometry:"paperwidth=6in,paperheight=9in,top=0.875in,bottom=0.875in,inner=0.875in,outer=0.625in" \
-      -V fontsize=11pt -V linestretch=1.4 \
-      -V mainfont="Georgia" 2>/dev/null && \
-    echo "✓ PDF (pandoc): $PDF_OUT"
-  else
-    echo "⚠️ PDF: install WeasyPrint for best quality:"
-    echo "   pip install weasyprint"
-    echo "   Or open $HTML_OUT in Chrome → Print → Save as PDF"
-    echo "   Settings: 6×9\" paper, no Chrome margins, 100% scale"
-  fi
+  python3 "$TS/imponer_pdf.py" "$HTML_OUT" "$PDF_OUT"
+  case $? in
+    0) echo "PDF: bien" ;;
+    1) echo "PDF: hecho, pero con comprobaciones que fallan (arriba). No está listo para KDP." ;;
+    *) echo "PDF: no se ha podido hacer (el porqué está arriba). Si falta el programa, instala WeasyPrint (en Mac: brew install weasyprint; en Windows: pip install weasyprint) o Google Chrome, y repite este paso." ;;
+  esac
 fi
 
-# Word studio A4
 if $DO_ESTUDIO; then
-  ESTUDIO_OUT="$OUT_DIR/${SLUG}-estudio.docx"
-  if [ -f "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" ]; then
-    python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$MANUSCRITO_MD" "$ESTUDIO_OUT" "$TITULO — complete manuscript"
-    [ -f "$ESTUDIO_OUT" ] && echo "✓ Word studio A4: $ESTUDIO_OUT" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
+  # En este Word corrige el autor: el de otra maqueta no se pisa, el nuevo va numerado al lado.
+  ESTUDIO_OUT="$OUT_DIR/${SLUG}-estudio.docx"; N=2
+  while [ -e "$ESTUDIO_OUT" ]; do ESTUDIO_OUT="$OUT_DIR/${SLUG}-estudio ($N).docx"; N=$((N+1)); done
+  python3 "$ROOT/scripts/md2docx.py" "$MANUSCRITO_MD" "$ESTUDIO_OUT" "$TITULO · manuscrito completo" --libro
+  if [ -s "$ESTUDIO_OUT" ]; then
+    echo "✓ Word A4 para revisar: $ESTUDIO_OUT"
+    echo "ESTUDIO_HECHO=true" >> "$OUT_DIR/.maqueta.env"
   else
-    echo "⚠️ No encuentro el conversor a Word del plugin: pulsa Sincronizar en el catálogo y abre un chat nuevo."
+    echo "✗ No se ha podido crear el Word: el texto sigue en $MANUSCRITO_MD"
+  fi
+fi
+```
+
+Del informe del PDF salen dos datos que el autor necesita, y los dos vienen del PDF ya impuesto,
+nunca del manuscrito:
+
+- **Las páginas.** Las blancas suman entre 10 y 20 en un libro de unos 16 capítulos.
+- **El lomo** de la cubierta, en papel crema y en blanco. Si el recuento cambia (otra maqueta,
+  otro capítulo), hay que rehacer la cubierta. Con menos de 80 páginas, KDP no deja texto en el lomo.
+
+Si el PDF sale con comprobaciones que fallan, no lo des por bueno: di cuáles, tal como las da
+el script. Si lo hizo Chrome, dilo también: en las impares no sale el título del capítulo al pie.
+
+---
+
+## Paso 3 · EPUB, limpieza y registro
+
+El EPUB sale de **un solo Word con el libro entero** (el `<libro>-bNN.docx` del autor) con
+`build_ebook.py`: pandoc + EPUBCheck, el camino que KDP acepta sin pegas. Necesita `pandoc`
+(y `epubcheck` para validar): una vez, `brew install pandoc epubcheck`. **Lee
+`references/epub-kdp.md`** para los ocho fallos que evita y cómo subirlo a KDP.
+
+Calcula `_AWOS_TOK_IN` / `_AWOS_TOK_OUT` ≈ palabras × 1,33 antes de lanzarlo.
+
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
+[ -f "$CARPETA" ] && CARPETA="$(cd "$(dirname "$CARPETA")" && pwd)"
+. "$CARPETA/output/.maqueta.env" || { echo "✗ Falta el paso 1: lánzalo otra vez."; exit 1; }
+# Si build_ebook.py dice «Falta portada», pon aquí la ruta del JPG de la cubierta
+# (RGB, el lado corto de 1.600 px o más; vale el JPG que saques de la plantilla de /humanink:cover) y repite SOLO este bloque.
+# Sin ruta, se busca en covers/kindle-cover-kdp.jpg dentro de la carpeta del libro.
+PORTADA_JPG=""
+
+if $DO_EPUB; then
+  if ! command -v pandoc >/dev/null 2>&1; then
+    echo "⚠️ El EPUB necesita pandoc. Una vez, en Mac:  brew install pandoc epubcheck"
+  else
+    if [ -z "$SRC_DOCX" ]; then
+      echo "⚠️ EPUB: el libro está en varios ficheros y el EPUB sale de un único Word con el libro entero."
+      echo "   Junta el libro en un Word (<libro>-bNN.docx) y vuelve a lanzar el maquetador con --epub."
+    elif [ -n "$PORTADA_JPG" ]; then
+      python3 "$TS/build_ebook.py" --src "$SRC_DOCX" --book-dir "$CARPETA" --cover "$PORTADA_JPG"
+    else
+      python3 "$TS/build_ebook.py" --src "$SRC_DOCX" --book-dir "$CARPETA"
+    fi
   fi
 fi
 
-# Clean up, summary and log
-rm -f "$MANUSCRITO_MD" /tmp/awos-caps-list.txt /tmp/awos-manuscript.md
+# Limpieza: el .md solo se va si el Word salió (o si no se pidió Word: el texto está en el HTML).
+if ! $DO_ESTUDIO || ${ESTUDIO_HECHO:-false}; then rm -f "$MANUSCRITO_MD"; fi
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "📚 Typesetting completed — $TITULO"
+echo "📚 Maquetación terminada · $TITULO"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 ls -lh "$OUT_DIR/"
 bash "$ROOT/scripts/hi-log.sh" awos-maquetador "Interior Typesetter (10)" "${CARPETA:-$(pwd)}" "${MODO:---default}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```
 
-Show in the chat:
+`build_ebook.py` saca el texto con los cambios aceptados (con cursivas y negritas), quita la
+portada, los créditos y el índice hechos a mano, hace un índice plano, mete la cubierta, centra
+la portadilla y pasa EPUBCheck (si hay un error, para). Da el `output/<slug>.epub` y lo que diga
+EPUBCheck.
+
+Muestra en el chat, con los datos reales (lo que no se haya hecho, fuera):
 
 ```
-📚 **Typesetter — files ready**
+📚 **Maquetación lista · [Título]**
 
-**Book:** [Title] · [Author] · [Year]
-**Chapters assembled:** [N]
-**Total words:** ~[N] · **Estimated pages:** ~[N] (6×9", Crimson Text 11pt)
+**Libro:** [Título] · [Autor] · [Año]
+**Arranques** (capítulos y secciones que abren página): [N] · **Palabras:** [N]
+**PDF de imprenta:** [N] páginas, con [N] blancas para que todo arranque en página derecha
+**Lomo de la cubierta:** [X] mm en papel crema · [Y] mm en papel blanco
+  (con las páginas del PDF, no con las del manuscrito)
 
-**Files in output/:**
-  🌐 Master HTML:    [slug].html        ← canonical source, open in Chrome to review
-  📄 Separate CSS:   styles.css         ← style reference
-  🖨️ Print PDF:      [slug]-print.pdf   ← upload to KDP as the interior
-  📱 EPUB ebook:     [slug].epub        ← Kindle Direct / stores
-  📝 Word A4:        [slug]-estudio.docx ← editorial review
+**En output/:**
+  🌐 [slug].html            el maestro: ábrelo en Chrome para revisarlo
+  🖨️ [slug]-print.pdf       el interior para KDP
+  📱 [slug].epub            Kindle y tiendas
+  📝 [el que dio el paso 2] Word A4 para revisar (si ya había uno, este lleva número y el anterior no se toca)
+  🎨 styles.css             el estilo, de referencia
 
-**Layout applied:**
-  Page: 6"×9" · Font: Crimson Text 11pt · Line spacing: 1.4
-  Margins: 0.875" gutter / 0.625" fore-edge / 0.875" top and bottom
-  Recto/verso running headers · Drop caps · Controlled widows/orphans
+**Maqueta:** 6 × 9" · Crimson Text 11 pt · interlineado 1,4
+  Medianil 0,875" · exterior 0,625" · arriba y abajo 0,875"
+  Preliminares: portadilla (1), créditos (2), portada (3) y la 4 en blanco
+  Cada capítulo abre en página impar · blancas sin folio ni cornisa · índice con las páginas de verdad
 
-**Next step:**
-  Open [slug].html in Chrome to review before uploading the PDF
-  If you need to adjust the exterior cover: it is not included (separate file for KDP)
+**Siguiente paso:** repasa el PDF página a página antes de subirlo. La cubierta va aparte
+(con /humanink:cover y el lomo de arriba).
 ```
+
+Si alguna comprobación del PDF falló, eso va lo primero, antes del resumen, y el PDF no se
+presenta como listo.
 
 ---
 
-## Technical notes
+## Notas técnicas
 
-**PDF converter recommended by quality:**
-1. `weasyprint` — supports full CSS Paged Media: `pip install weasyprint`
-2. `Prince` — professional quality (commercial, free for personal use)
-3. `Chromium --headless` — good for CSS, worse headers
-4. `pandoc` — functional fallback
+**Máquinas de PDF** (las elige `imponer_pdf.py`; con `--motor` se fuerza una):
+1. `weasyprint` — CSS de página completo: cumple los saltos a impar y pone el título del capítulo
+   al pie. En Mac, `brew install weasyprint`; en Windows, `pip install weasyprint`.
+2. `prince` — calidad profesional (de pago; gratis para uso personal).
+3. Google Chrome — vale porque `imponer_pdf.py` mete las blancas él mismo; no pone el título del
+   capítulo al pie de las impares.
 
-**Crimson Text font:** loaded from Google Fonts online. For offline: download Crimson Text and adjust the `@import` path in the HTML.
+**Por qué no basta el CSS:** Chrome no cumple `break-before: right`. Abriendo el HTML en Chrome
+y guardando como PDF a mano, los capítulos caen donde caen. Por eso el PDF sale siempre de
+`imponer_pdf.py`, que además lo comprueba.
 
-**Correct gutter:** the `margin-left` margins of `@page :left` and `@page :right` in the CSS are already configured so the spine always stays on the inner side. KDP interprets it correctly in the PDF with facing pages.
+**Fuente Crimson Text:** se carga de Google Fonts. Sin conexión, sale Georgia.
+
+**Medianil:** los márgenes de `@page :left` y `@page :right` dejan siempre el ancho en el lado
+del lomo. KDP lo lee bien en un PDF de páginas enfrentadas.
 
 ---
 
 ## HumanInk Log
 
-The invocation is recorded by the `hi-log.sh` line at the end of block 9-10 — no separate step.
+La línea de `hi-log.sh` del final del paso 3 deja el registro: no hace falta otro paso.

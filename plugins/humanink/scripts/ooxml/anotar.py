@@ -36,6 +36,9 @@ from intervene import _escribir, _texto_vivo, localizar, parrafos_de  # noqa: E4
 
 W = D.W
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+# El de las RELACIONES DEL PAQUETE (los ficheros .rels). No es el de arriba, que es el de los atributos
+# `r:id`: una <Relationship> creada en aquel no es una relación para Word (10-oct-2026, ver _con_parte).
+PAQUETE = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 
 
@@ -77,6 +80,12 @@ def _siguiente_id_marcador(raiz):
     return max(usados, default=0) + 1
 
 
+def _al_principio(p, ancla):
+    """Pone el ancla al principio del párrafo, pero DETRÁS de sus propiedades: <w:pPr> tiene que ser
+    lo primero de un <w:p>, y un marcador o un comentario delante lo descoloca."""
+    p.insert(1 if len(p) and p[0].tag == w("pPr") else 0, ancla)
+
+
 def marcadores(entrada, salida, notas):
     """Pone un marcador por nota en su párrafo. Devuelve qué notas se pudieron marcar y cuáles no."""
     raiz = D.leer_xml(entrada)
@@ -111,7 +120,7 @@ def marcadores(entrada, salida, notas):
         fin = etree.Element(w("bookmarkEnd"))
         fin.set(w("id"), str(siguiente))
         siguiente += 1
-        p.insert(0, ini)
+        _al_principio(p, ini)
         p.append(fin)
         informe["puestos"].append({"id": nota.get("id"), "marcador": nombre, "parrafo": idx, "por": por})
 
@@ -147,18 +156,53 @@ def _con_parte(entrada, extra):
         o.set("ContentType", COMENTARIOS_CT)
         extra["[Content_Types].xml"] = etree.tostring(ct, xml_declaration=True, encoding="UTF-8", standalone=True)
 
-    if not any((r.get("Type") or "") == COMENTARIOS_REL for r in rels):
-        usados = [int((r.get("Id") or "rId0")[3:] or 0) for r in rels if (r.get("Id") or "").startswith("rId")]
-        rel = etree.SubElement(rels, f"{{{R}}}Relationship")
-        rel.set("Id", f"rId{max(usados, default=0) + 1}")
+    # WORD ABRIÓ LA VERSIÓN COMO «DOCUMENTO1» (10-oct-2026). Esta relación se creaba en el espacio de
+    # nombres de `r:id`, no en el del paquete: el fichero «contenía» comments.xml y la relación, pero
+    # para Word no había relación ninguna, el documento citaba comentarios que no existían y lo daba
+    # por dañado. Lo que no esté en el espacio de nombres del paquete se quita y se vuelve a poner bien.
+    relacion = f"{{{PAQUETE}}}Relationship"
+    ajenas = [r for r in rels if r.tag != relacion and (r.get("Type") or "") == COMENTARIOS_REL]
+    for r in ajenas:
+        rels.remove(r)
+    if ajenas or not any(r.tag == relacion and (r.get("Type") or "") == COMENTARIOS_REL for r in rels):
+        def numero(r):
+            try:
+                return int((r.get("Id") or "")[3:])
+            except ValueError:
+                return 0
+        rel = etree.SubElement(rels, relacion)
+        rel.set("Id", f"rId{max((numero(r) for r in rels if (r.get('Id') or '').startswith('rId')), default=0) + 1}")
         rel.set("Type", COMENTARIOS_REL)
         rel.set("Target", "comments.xml")
         extra["word/_rels/document.xml.rels"] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
     return "word/comments.xml" in nombres
 
 
+def _parrafo_de_comentario(c, partes):
+    """Un párrafo del comentario. `partes` = [(texto, negrita)]; (None, _) es un salto de línea.
+    Sin partes, un párrafo vacío: la línea en blanco entre campos de una ficha."""
+    cp = etree.SubElement(c, w("p"))
+    cpr = etree.SubElement(cp, w("pPr"))
+    etree.SubElement(cpr, w("pStyle")).set(w("val"), "CommentText")
+    for texto, negrita in partes:
+        run = etree.SubElement(cp, w("r"))
+        ref = etree.SubElement(run, w("rPr"))
+        etree.SubElement(ref, w("rStyle")).set(w("val"), "CommentReference")
+        if negrita:
+            etree.SubElement(ref, w("b"))
+        if texto is None:
+            etree.SubElement(run, w("br"))
+            continue
+        t = etree.SubElement(run, w("t"))
+        t.text = texto
+        t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+
+
 def comentarios(entrada, salida, notas, autor="HumanInk"):
-    """Deja cada nota como comentario de Word en su párrafo. No toca el texto del documento."""
+    """Deja cada nota como comentario de Word en su párrafo. No toca el texto del documento.
+
+    Una nota puede traer `secciones` ([[etiqueta, texto], None, …]) para escribir una ficha con
+    campos en negrita; sin ellas, el comentario es el de siempre (título, problema, arreglo)."""
     raiz = D.leer_xml(entrada)
     cuerpo = raiz.find(w("body")) if raiz.find(w("body")) is not None else raiz
     ps = list(cuerpo.iter(w("p")))
@@ -166,7 +210,9 @@ def comentarios(entrada, salida, notas, autor="HumanInk"):
     usados = [int(c.get(w("id")) or -1) for c in coms.iter(w("comment"))]
     siguiente = max(usados, default=-1) + 1
     ahora = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    informe = {"puestos": [], "fallidos": []}
+    # `secciones`: este motor sabe escribir campos en negrita (7-nov-2026). Un motor anterior no lo dice, y quien
+    # lo llama sabe que sus comentarios saldrían en blanco.
+    informe = {"puestos": [], "fallidos": [], "secciones": True}
 
     for nota in notas or []:
         try:
@@ -182,16 +228,28 @@ def comentarios(entrada, salida, notas, autor="HumanInk"):
         c.set(w("author"), f"{autor} · {nota.get('id', '')}".strip(" ·"))
         c.set(w("initials"), "HI")
         c.set(w("date"), ahora)
-        for linea in [t for t in [nota.get("titulo"), nota.get("problema"), nota.get("arreglo")] if t]:
-            cp = etree.SubElement(c, w("p"))
-            cpr = etree.SubElement(cp, w("pPr"))
-            etree.SubElement(cpr, w("pStyle")).set(w("val"), "CommentText")
-            run = etree.SubElement(cp, w("r"))
-            ref = etree.SubElement(run, w("rPr"))
-            etree.SubElement(ref, w("rStyle")).set(w("val"), "CommentReference")
-            t = etree.SubElement(run, w("t"))
-            t.text = str(linea)[:2000]
-            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        secciones = nota.get("secciones")
+        if isinstance(secciones, list) and secciones:
+            # Ficha con campos (7-nov-2026): cada sección es [etiqueta, texto] —la etiqueta en negrita,
+            # un salto de línea y el texto— y un None es una línea en blanco que separa campos.
+            _titulo = nota.get("titulo")
+            if _titulo:
+                _parrafo_de_comentario(c, [(str(_titulo)[:2000], True)])
+            for s in secciones:
+                if s is None:
+                    _parrafo_de_comentario(c, [])
+                    continue
+                if not isinstance(s, (list, tuple)) or len(s) != 2:
+                    continue
+                etiqueta, texto = s
+                partes = [(str(etiqueta or "")[:200], True)]
+                for i, linea in enumerate(str(texto or "")[:4000].split("\n")):
+                    partes.append((None, False))            # salto de línea (también tras la etiqueta)
+                    partes.append((linea, False))
+                _parrafo_de_comentario(c, partes)
+        else:
+            for linea in [t for t in [nota.get("titulo"), nota.get("problema"), nota.get("arreglo")] if t]:
+                _parrafo_de_comentario(c, [(str(linea)[:2000], False)])
 
         ini = etree.Element(w("commentRangeStart"))
         ini.set(w("id"), cid)
@@ -201,7 +259,7 @@ def comentarios(entrada, salida, notas, autor="HumanInk"):
         rpr = etree.SubElement(ref_run, w("rPr"))
         etree.SubElement(rpr, w("rStyle")).set(w("val"), "CommentReference")
         etree.SubElement(ref_run, w("commentReference")).set(w("id"), cid)
-        p.insert(0, ini)
+        _al_principio(p, ini)
         p.append(fin)
         p.append(ref_run)
         informe["puestos"].append({"id": nota.get("id"), "comentario": cid, "parrafo": idx, "por": por})

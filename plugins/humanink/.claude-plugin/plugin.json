@@ -1,12 +1,12 @@
 {
   "name": "humanink",
-  "version": "2.3.6-club",
-  "description": "HumanInk Community — the editorial suite for Escritores Aumentados members. All collaborators except advertising-campaign management; strategy stays (Market Analyst and Community Manager), plus Brain, the Humanizer and the full publishing suite. Includes the local authorship log (AWAP): your Human Authorship Score and a draft certificate, kept in the book folder with no connector. No licence key and nothing to activate. Personal use.",
+  "version": "2.4.0-club",
+  "description": "HumanInk Community — the editorial suite for Mientras Escribimos members. All collaborators except advertising-campaign management. Includes an integrated manuscript report, a scene script from your Bible, scene checks, a scene-by-scene rewrite plan with Word tracked changes, strategy (Market Analyst, Community Manager), Brain, the Humanizer, publishing tools and a local authorship log (AWAP) with your score and a draft certificate. No licence key, nothing to activate. Personal use.",
   "author": {
     "name": "Rais Busom",
     "url": "https://humanink.io"
   },
-  "license": "HumanInk Community — membership edition for Escritores Aumentados members (personal use)",
+  "license": "HumanInk Community — membership edition for Mientras Escribimos members (personal use)",
   "keywords": [
     "writing",
     "editorial",

@@ -26,7 +26,7 @@ HEAD_RE = re.compile(r"^(#{1,6})\s")
 MAP_RE = re.compile(r'grep\s+-qi\s+"\\?-\\?-([\w-]+)".*?MODO="([\w-]+)"')
 DEFAULT_RE = re.compile(r'^\s*MODO="([\w-]+)"\s*(#.*)?$', re.MULTILINE)
 # El escritor fantasma recibe el modo de hi-args.py, que lo nombra en español.
-ES_EN = {"nuevo": "new", "reescribir": "rewrite", "seccion": "section", "insertar": "insert"}
+ES_EN = {"nuevo": "new", "reescribir": "rewrite", "seccion": "section", "sección": "section", "insertar": "insert"}
 
 
 def find_blocks(lines):

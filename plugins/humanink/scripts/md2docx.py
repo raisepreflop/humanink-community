@@ -9,21 +9,26 @@ distintos de lo que el propio producto sabe escribir — antes había DOS conver
 Si el motor compartido no está donde se le busca, cae al camino de siempre (python-docx, este
 fichero) sin que el autor note la diferencia salvo que la tabla no salga en celdas.
 
-Lo que SIGUE siendo cosa de este fichero, porque el motor compartido no lo hace: fusionar una
-reescritura DENTRO de un .docx ya existente con marcas de <w:ins>/<w:del> (`--base`, `--tracked`,
-`--mode`) y el versionado automático (`--version`). Eso sí necesita python-docx, y solo se instala
-cuando de verdad hace falta — antes se instalaba SIEMPRE, en cada llamada, aunque fuera a usar el
-motor compartido y no le hiciera falta a nadie.
+Lo que además hace este fichero:
 
-Formato predefinido (camino con marcas / --base):
+  --base libro.docx --mode rewrite|section|insert
+      Los cambios marcados DENTRO del Word del autor (<w:ins>/<w:del>, con `ooxml/intervene.py`): se
+      copia su documento tal cual y solo se tocan los párrafos pedidos. Sirve cuando ese Word ES el
+      capítulo. Lo que entra es texto llano, con el estilo y la letra del párrafo de al lado. Si no se
+      sabe qué tocar (marca que no está o está dos veces, sección sin final) o no se puede conservar
+      (cambios sin aceptar, tablas, campos, notas, saltos de sección), no se crea nada.
+  --base libro.docx --aparte
+      El libro entero está en un solo Word: lo nuevo sale en un documento propio y el libro no se toca.
+  --tracked / --version
+      Documento nuevo marcado como inserción, y numeración automática.
+
+python-docx (y con él lxml) solo se instala cuando de verdad hace falta.
+
+Formato predefinido (cuando no está el motor compartido, y con --tracked):
   Times New Roman 12, 1.5 espaciado, justificado, sangría primera línea
   Título 1: 14pt Bold, salto de página   |   Título 2: 13pt Bold
   Separadores: *** centrado
   Páginas: A4, márgenes 1 pulgada
-
-Track changes:
-  Las inserciones se marcan con <w:ins> (verde en Word)
-  Las eliminaciones se marcan con <w:del> (tachado rojo en Word)
 
 Versionado:
   get_next_version(base_path) → detecta vN y devuelve N+1
@@ -31,8 +36,12 @@ Versionado:
 
 import sys
 import re
+import copy
+import json
 import os
 import subprocess
+import tempfile
+import unicodedata
 from pathlib import Path
 from datetime import datetime
 
@@ -52,7 +61,7 @@ def install_deps():
 # CARGA PEREZOSA. Antes `install_deps()` corría al importar el fichero, así que CUALQUIER llamada
 # —incluida la conversión simple, que hoy resuelve el motor compartido— disparaba un `pip install`
 # con red, y si no había red, fallaba en silencio (`capture_output=True` se traga el error). Ahora
-# solo se paga cuando de verdad se necesita python-docx: el camino con marcas de revisión.
+# solo se paga cuando de verdad se necesita python-docx (o el lxml que trae).
 _docx_cargado = False
 
 
@@ -98,13 +107,58 @@ def _motor_ooxml_crear():
     return None
 
 
-def crear_con_motor_compartido(md_content, output_path, doc_title=''):
+# TEXTO DEL LIBRO, no un informe (1-dic-2026). El motor compartido lee Markdown de informes: «***» y
+# «---» son una raya que no pinta nada, «* * *» una viñeta y «- Hola» otra. En una novela son una
+# separación de escena y una línea de diálogo: dos escenas salían fundidas en una.
+_REGLA_MD = re.compile(r"([-*_])(?:\s*\1){2}[\s\-*_]*")
+
+
+def _es_separacion(linea):
+    """«#» solo no cuenta: aquí se deja escrito tal cual."""
+    s = linea.strip()
+    return s != "#" and bool(_SEPARADOR_DE_ESCENA.fullmatch(s) or _REGLA_MD.fullmatch(s))
+
+
+def _como_libro(mod):
+    """Hace que ESTA carga del motor respete las separaciones de escena y los guiones del principio."""
+    original = mod.markdown_a_parrafos
+
+    def parrafos(md, graficos=None):
+        salida, tramo, en_codigo = [], [], False
+
+        def soltar():
+            if any(x.strip() for x in tramo):
+                salida.extend(original("\n".join(tramo), graficos))
+            del tramo[:]
+
+        for linea in md.replace("\r\n", "\n").split("\n"):
+            if linea.lstrip().startswith("```"):
+                en_codigo = not en_codigo
+            elif not en_codigo and _es_separacion(linea):
+                soltar()
+                salida.append(mod._parrafo_de_bloque({"t": "centro", "texto": "***"}, None))
+                continue
+            elif not en_codigo and re.match(r"\s*-\s", linea):
+                soltar()
+                salida.append(mod._parrafo(linea.strip()))
+                continue
+            tramo.append(linea)
+        soltar()
+        return salida or [mod._parrafo("")]
+
+    mod.markdown_a_parrafos = parrafos
+
+
+def crear_con_motor_compartido(md_content, output_path, doc_title='', libro=False):
     """Intenta el motor compartido. Devuelve la ruta si escribió el documento, o `None` si el
-    motor no está o falló — NUNCA lanza: quien llama decide qué hacer con un `None`."""
+    motor no está o falló — NUNCA lanza: quien llama decide qué hacer con un `None`.
+    `libro`: es texto del libro (ver `_como_libro`)."""
     mod = _motor_ooxml_crear()
     if mod is None:
         return None
     try:
+        if libro:
+            _como_libro(mod)
         md = md_content
         if doc_title and not md.lstrip().startswith('# '):
             md = f'# {doc_title}\n\n{md}'
@@ -112,6 +166,75 @@ def crear_con_motor_compartido(md_content, output_path, doc_title=''):
         return output_path
     except Exception:
         return None
+
+
+_FENCE_JSON = re.compile(r"(?ims)^[ \t]*```[ \t]*json[ \t]*\n(.*?)\n[ \t]*```[ \t]*$")
+
+
+def _numero(v):
+    try:
+        return float(str(v).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+def _datos_nota(cuerpo):
+    """El objeto del bloque, aunque el modelo lo haya escrito mal: «6,5» con coma, o comillas rectas
+    dentro del resumen («el libro "funciona"»). Primero JSON; luego JSON con la coma arreglada; luego,
+    a mano, la nota y el resumen. → dict con «nota» (número) o None."""
+    for texto in (cuerpo, re.sub(r'("nota"\s*:\s*)(\d+),(\d+)', r"\1\2.\3", cuerpo)):
+        try:
+            d = json.loads(texto)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and "nota" in d:
+            n = _numero(d["nota"])
+            return {**d, "nota": n} if n is not None else None
+    m = re.search(r'"nota"\s*:\s*"?(\d+(?:[.,]\d+)?)', cuerpo)
+    if not m:
+        return None
+    d = {"nota": _numero(m.group(1))}
+    r = re.search(r'"resumen"\s*:\s*"(.*)"\s*,?\s*(?:"\w+"\s*:.*)?}\s*$', cuerpo, re.S)
+    if r:
+        d["resumen"] = r.group(1).strip()
+    return d
+
+
+def leer_cierre_nota(md):
+    """El bloque de datos con que acaba un informe: ```json {"nota": 6.5, "resumen": "…"}```.
+    → (datos o None, md sin el bloque).
+
+    Lo lee el informe integrado, que pone en una tabla la nota de cada informe; en el Word del autor
+    saldría como un párrafo de código (28-nov-2026). Es el ÚLTIMO bloque de código del documento y
+    lleva «nota»; cualquier otro JSON que el informe muestre se queda donde está.
+
+    Más tolerante desde el equipo rojo del 28-nov-2026: el modelo escribe ```JSON o ``` json, pone
+    «6,5» con coma, mete comillas rectas en el resumen o añade una línea después («Fin del informe»).
+    Antes, cualquiera de esas cosas dejaba el bloque en el Word y la nota sin leer. Con texto detrás
+    tiene que llevar también «resumen» y lo de detrás ser corto: así un ejemplo en medio del informe
+    no se toma por el cierre. Si el bloque es el cierre pero la nota no se entiende, se quita igual y
+    los datos son None.
+    """
+    candidatos = [m for m in _FENCE_JSON.finditer(md) if '"nota"' in m.group(1)]
+    if not candidatos:
+        return None, md
+    m = candidatos[-1]
+    detras = md[m.end():]
+    if "```" in detras:
+        return None, md
+    detras = detras.strip()
+    if detras and (len(detras) > 300 or re.search(r"(?m)^\s*#", detras) or '"resumen"' not in m.group(1)):
+        return None, md
+    datos = _datos_nota(m.group(1))
+    limpio = md[:m.start()].rstrip() + "\n"
+    if detras:
+        limpio += "\n" + detras + "\n"
+    return datos, limpio
+
+
+def quitar_cierre_nota(md):
+    """El informe sin su bloque de nota final (ver `leer_cierre_nota`)."""
+    return leer_cierre_nota(md)[1]
 
 
 # ──────────────────────────────────────────────
@@ -310,47 +433,11 @@ def _make_ins_para(doc, text, author=TRACK_AUTHOR, is_bold=False, is_center=Fals
     return p_elem
 
 
-def _make_del_para(doc, text, author=TRACK_AUTHOR):
-    """
-    Añade un párrafo con su contenido envuelto en <w:del> (tachado/eliminado).
-    """
-    p_elem = OxmlElement('w:p')
-
-    pPr = OxmlElement('w:pPr')
-    pStyle = OxmlElement('w:pStyle')
-    pStyle.set(qn('w:val'), 'Normal')
-    pPr.append(pStyle)
-    p_elem.append(pPr)
-
-    del_elem = OxmlElement('w:del')
-    del_elem.set(qn('w:id'), str(_next_rev_id()))
-    del_elem.set(qn('w:author'), author)
-    del_elem.set(qn('w:date'), _tc_date())
-
-    r = OxmlElement('w:r')
-    rPr = OxmlElement('w:rPr')
-    rFonts = OxmlElement('w:rFonts')
-    rFonts.set(qn('w:ascii'), 'Times New Roman')
-    rFonts.set(qn('w:hAnsi'), 'Times New Roman')
-    rPr.append(rFonts)
-    r.append(rPr)
-
-    dt = OxmlElement('w:delText')
-    dt.text = text
-    dt.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
-    r.append(dt)
-    del_elem.append(r)
-    p_elem.append(del_elem)
-
-    doc.element.body.append(p_elem)
-    return p_elem
-
-
 # ──────────────────────────────────────────────
 # CONVERSOR PRINCIPAL: MD → DOCX
 # ──────────────────────────────────────────────
 
-def md_to_docx(md_content, output_path, doc_title='', tracked=False, author=TRACK_AUTHOR):
+def md_to_docx(md_content, output_path, doc_title='', tracked=False, author=TRACK_AUTHOR, libro=False):
     """
     Convierte markdown a .docx con formato predefinido.
     tracked=True → todo el contenido se marca como <w:ins> (inserción nueva).
@@ -408,6 +495,15 @@ def md_to_docx(md_content, output_path, doc_title='', tracked=False, author=TRAC
                 _make_ins_para(doc, clean, author=author)
         else:
             # Modo normal — full formatting
+            if libro and _es_separacion(stripped):
+                p = doc.add_paragraph()
+                p.add_run('***')
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p.paragraph_format.first_line_indent = Pt(0)
+                continue
+            if libro and re.match(r'-\s', stripped):
+                add_inline(doc.add_paragraph(style='Normal'), stripped)
+                continue
             if stripped.startswith('### '):
                 doc.add_heading(stripped[4:].strip(), level=1)
             elif stripped.startswith('## '):
@@ -453,155 +549,402 @@ def md_to_docx(md_content, output_path, doc_title='', tracked=False, author=TRAC
 
 
 # ──────────────────────────────────────────────
-# MERGE CON TRACK CHANGES (para reescrituras y revisiones)
+# CAMBIOS MARCADOS DENTRO DEL WORD DEL AUTOR (reescritura, sección, inserción)
 # ──────────────────────────────────────────────
-
-def create_tracked_revision(base_docx_path, new_md_content, output_path,
-                             mode='rewrite', section_marker=None,
-                             author=TRACK_AUTHOR, version=None):
-    """
-    Crea un nuevo .docx a partir del original con track changes:
-
-    mode='rewrite'   → todo el original marcado como eliminado + nuevo como insertado
-    mode='insert'    → contenido original sin tocar + nuevo fragmento insertado
-                       al final (o después de section_marker si se especifica)
-    mode='section'   → identifica la sección por section_marker, la marca como
-                       eliminada, inserta la nueva versión en su lugar
-
-    version: número de versión para la nota de revisión.
-    """
-    _asegurar_docx()
-    base = Document(base_docx_path)
-    out = Document()
-
-    # Copiar configuración de página del original
-    s = out.sections[0]
-    # Mismas unidades explícitas que arriba (el bug de twips-como-EMU estaba duplicado aquí).
-    s.page_width = Mm(210)
-    s.page_height = Mm(297)
-    s.left_margin = Inches(1)
-    s.right_margin = Inches(1)
-    s.top_margin = Inches(1)
-    s.bottom_margin = Inches(1)
-    setup_styles(out)
-
-    # Cabecera de revisión
-    date_str = datetime.now().strftime('%d/%m/%Y %H:%M')
-    v_label = f'v{version}' if version else ''
-    note_text = f'[REVISIÓN {v_label} — {date_str} — {author}]'
-    p_note = out.add_paragraph(style='Normal')
-    r_note = p_note.add_run(note_text)
-    r_note.bold = True
-    r_note.italic = True
-    p_note.paragraph_format.first_line_indent = Pt(0)
-
-    sep_p = out.add_paragraph()
-    sep_p.add_run('***')
-    sep_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    sep_p.paragraph_format.first_line_indent = Pt(0)
-
-    base_paragraphs = [p.text for p in base.paragraphs if p.text.strip()]
-
-    if mode == 'rewrite':
-        # Todo el original → eliminado
-        for para_text in base_paragraphs:
-            _make_del_para(out, para_text, author=author)
-
-        # Separador
-        sep_p2 = out.add_paragraph()
-        sep_p2.add_run('***')
-        sep_p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        sep_p2.paragraph_format.first_line_indent = Pt(0)
-
-        # Nuevo contenido → insertado
-        _inject_tracked_md(out, new_md_content, author=author)
-
-    elif mode == 'insert':
-        # Original sin tocar
-        for para_text in base_paragraphs:
-            p = out.add_paragraph(para_text, style='Normal')
-
-        # Separador antes del fragmento nuevo
-        sep_p2 = out.add_paragraph()
-        sep_p2.add_run('***')
-        sep_p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        sep_p2.paragraph_format.first_line_indent = Pt(0)
-
-        # Nuevo fragmento → insertado (track changes)
-        _inject_tracked_md(out, new_md_content, author=author)
-
-    elif mode == 'section':
-        # Identificar sección a reemplazar
-        inside_section = False
-        section_found = False
-        buffered_del = []
-
-        for para_text in base_paragraphs:
-            if section_marker and section_marker.lower() in para_text.lower():
-                inside_section = True
-                section_found = True
-                buffered_del.append(para_text)
-                continue
-
-            if inside_section:
-                # Terminamos la sección si encontramos el siguiente marcador de sección
-                if (para_text.strip().startswith('###') or
-                        para_text.strip().startswith('##') or
-                        para_text.strip() in ('---', '***')):
-                    inside_section = False
-                    # Vaciar el buffer como eliminados
-                    for del_text in buffered_del:
-                        _make_del_para(out, del_text, author=author)
-                    buffered_del = []
-                    # Insertar nuevo contenido en su lugar
-                    _inject_tracked_md(out, new_md_content, author=author)
-                    # Añadir el párrafo actual (siguiente sección) sin cambios
-                    out.add_paragraph(para_text, style='Normal')
-                else:
-                    buffered_del.append(para_text)
-            else:
-                out.add_paragraph(para_text, style='Normal')
-
-        # Si la sección llegó hasta el final
-        if inside_section and buffered_del:
-            for del_text in buffered_del:
-                _make_del_para(out, del_text, author=author)
-            _inject_tracked_md(out, new_md_content, author=author)
-
-        if not section_found:
-            # Si no se encontró el marcador, insertar al final
-            sep_p3 = out.add_paragraph()
-            sep_p3.add_run('*** SECCIÓN NO ENCONTRADA — FRAGMENTO AÑADIDO AL FINAL ***')
-            sep_p3.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            sep_p3.paragraph_format.first_line_indent = Pt(0)
-            _inject_tracked_md(out, new_md_content, author=author)
-
-    out.save(output_path)
-    return output_path
+#
+# Hasta el 30-nov-2026 esto reconstruía el documento a partir de `paragraph.text`: perdía formato,
+# tablas e imágenes, una reescritura tachaba el libro entero, una sección tachaba hasta el final y
+# una marca que no existía acababa en «✓». Ahora se escribe DENTRO del Word del autor (el resto del
+# paquete se copia tal cual) y, si no se sabe qué tocar o no se puede conservar, no se crea nada.
+# Quién decide entre esto y un documento aparte es el skill: marcar solo vale cuando el Word ES el
+# capítulo; con el libro entero en un solo Word se usa `--aparte`.
 
 
-def _inject_tracked_md(doc, md_content, author=TRACK_AUTHOR):
-    """Inyecta contenido markdown como párrafos con track changes (inserción)."""
-    lines = md_content.split('\n')
-    in_code = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith('```'):
-            in_code = not in_code
+class NoSePuede(Exception):
+    """No se puede hacer sin arriesgar el texto del autor: se dice por qué y no se crea nada."""
+
+
+_FILA_DE_TABLA = re.compile(r"^\s*\|.+\|\s*$")
+_SEPARADOR_DE_ESCENA = re.compile(r"(?:\*\s*){3,}|(?:[•·]\s*){3,}|-{3,}|—{3,}|_{3,}|~{3,}|⁂|◆+|#")
+_MARCAS_MD = (r"\*\*(.+?)\*\*", r"~~(.+?)~~", r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"`([^`]+)`")
+
+
+def _clave(texto):
+    """Cómo se comparan los párrafos: sin mayúsculas ni espacios de más."""
+    return " ".join(unicodedata.normalize("NFC", texto).split()).casefold()
+
+
+def _parrafos_del_borrador(md):
+    """[(texto, es_título)] en texto llano: en el Word del autor no entran marcas de Markdown (las
+    negritas y cursivas se quedan fuera; el formato lo pone su documento)."""
+    salida = []
+    for linea in md.split('\n'):
+        s = linea.strip()
+        if not s or s.startswith('```'):
             continue
-        if in_code or not stripped:
+        if _SEPARADOR_DE_ESCENA.fullmatch(s) and s != '#':
+            salida.append(('***', False))
             continue
-        is_sep = stripped in ('---', '***', '* * *')
-        is_heading = stripped.startswith('#')
-        if is_heading:
-            text = stripped.lstrip('#').strip()
-            _make_ins_para(doc, text, author=author, is_bold=True)
-        elif is_sep:
-            _make_ins_para(doc, '***', author=author, is_center=True)
+        if _FILA_DE_TABLA.match(s):
+            raise NoSePuede("El borrador trae una tabla (líneas con «|») y no sé meter tablas marcadas "
+                            "en tu Word. Quítala del borrador y pégala a mano.")
+        titulo = bool(re.match(r"#{1,6}\s+", s))
+        if titulo:
+            s = s.lstrip('#').strip()
+        elif s == '>' or s.startswith('> '):
+            s = s[1:].strip()
+        for patron in _MARCAS_MD:
+            s = re.sub(patron, r"\1", s)
+        if s:
+            salida.append((s, titulo))
+    if not salida:
+        raise NoSePuede("El borrador está vacío.")
+    return salida
+
+
+def _unico(textos, pedido, donde=""):
+    """El índice del ÚNICO párrafo que empieza por `pedido`. Ninguno o varios: no se adivina."""
+    clave = _clave(pedido.strip().lstrip('#'))
+    if not clave:
+        raise NoSePuede("Me falta saber qué párrafo es: dame sus primeras palabras, tal como están en el Word.")
+    hallados = [i for i, t in enumerate(textos) if _clave(t).startswith(clave)]
+    if not hallados:
+        raise NoSePuede(f"No encuentro ningún párrafo{donde} que empiece por «{pedido}». Cópialo tal cual del Word.")
+    if len(hallados) > 1:
+        raise NoSePuede(f"Hay {len(hallados)} párrafos{donde} que empiezan por «{pedido}»: dame más palabras del que es.")
+    return hallados[0]
+
+
+def _motor_ooxml_intervenir():
+    """`ooxml/intervene.py`, buscado en los mismos sitios que `crear.py`."""
+    candidatos = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "ooxml", "intervene.py"),
+        os.path.expanduser("~/.humanink/scripts/ooxml/intervene.py"),
+    ]
+    for ruta in candidatos:
+        if os.path.exists(ruta):
+            try:
+                import lxml  # noqa: F401
+            except ImportError:
+                install_deps()  # python-docx trae lxml
+            # Sus compañeros (docxtc, _utf8) se importan por nombre: la carpeta va delante, y puesta
+            # aquí porque con rutas de Windows el motor no la encuentra solo.
+            sys.path.insert(0, os.path.dirname(ruta))
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("hi_ooxml_intervene", ruta)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise NoSePuede("No encuentro el motor que marca los cambios en Word (ooxml/intervene.py).")
+
+
+def _dentro_de(nodo, *etiquetas):
+    return any(a.tag in etiquetas for a in nodo.iterancestors())
+
+
+def _rango_de_seccion(motor, parrafos, textos, marca, hasta):
+    """(primero, siguiente al último) de la sección que empieza en `marca`.
+
+    `hasta`: «FIN», o el principio del primer párrafo que NO se cambia. Sin él solo vale si el propio
+    libro dice dónde acaba: el siguiente título (de su nivel o superior) o un separador de escena."""
+    if not (marca or "").strip():
+        raise NoSePuede("Me falta saber qué sección es: dame las primeras palabras de su primer párrafo.")
+    ini = _unico(textos, marca)
+    hasta = (hasta or "").strip()
+    if hasta.upper() == "FIN":
+        return ini, len(parrafos)
+    if hasta:
+        return ini, ini + 1 + _unico(textos[ini + 1:], hasta, donde=" después del principio de la sección")
+    nivel = motor._nivel_de(parrafos[ini])
+    for j in range(ini + 1, len(parrafos)):
+        otro = motor._nivel_de(parrafos[j])
+        if nivel is not None:
+            if otro is not None and otro <= nivel:
+                return ini, j
+        elif otro is not None or _SEPARADOR_DE_ESCENA.fullmatch(textos[j].strip()):
+            return ini, j
+    raise NoSePuede("No sé dónde acaba la sección: pon en SECTION_END las primeras palabras del primer "
+                    "párrafo que NO hay que cambiar, o FIN si llega hasta el final.")
+
+
+def _letra_de(motor, p):
+    """El tipo y el cuerpo de letra puestos a mano en el texto de `p` (los del tramo más largo)."""
+    tramos = motor._runs_vivos(p)
+    if not tramos:
+        return []
+    rpr = max(tramos, key=lambda t: len(t[1]))[0].find(motor.w("rPr"))
+    if rpr is None:
+        return []
+    return [h for h in rpr if h.tag in {motor.w(n) for n in ("rFonts", "sz", "szCs", "lang")}]
+
+
+def _es_rotulo(motor, listas, p):
+    """¿`p` no vale de molde para texto nuevo? Un título, un elemento de lista, un separador, una
+    línea en blanco o algo centrado o a la derecha («FIN», un pie, una firma)."""
+    texto = motor._texto_vivo(p).strip()
+    jc = p.find(f"{motor.w('pPr')}/{motor.w('jc')}")
+    return (not texto or bool(_SEPARADOR_DE_ESCENA.fullmatch(texto)) or motor._nivel_de(p) is not None
+            or listas.de(p) is not None
+            or (jc is not None and jc.get(motor.w("val")) in ("center", "right", "end")))
+
+
+def _colocado_a_mano(motor, p):
+    """¿Empieza `p` con tabuladores o espacios? Entonces su sitio no está en el formato del párrafo."""
+    for run in p.iter(motor.w("r")):
+        if not motor._es_vivo(run):
+            continue
+        for hijo in run:
+            if hijo.tag in (motor.w("tab"), motor.w("ptab")):
+                return True
+            if hijo.tag == motor.w("t") and hijo.text:
+                return hijo.text[0].isspace()
+    return False
+
+
+def _molde_de_separador(motor, listas, trozo, todos):
+    """El separador de escena que ya usa el autor: el que más se repite en lo que se cambia y, si ahí
+    no hay ninguno, en todo el documento; a igualdad, uno centrado. No sirven de muestra un título, un
+    elemento de lista, una celda de tabla ni uno colocado a mano."""
+    def formato_de(p):
+        ppr = p.find(motor.w("pPr"))
+        fuera = {motor.w(n) for n in ("rPr", "sectPr", "pageBreakBefore")}
+        return tuple((e.tag, tuple(sorted(e.attrib.items())))
+                     for h in (ppr if ppr is not None else ()) if h.tag not in fuera for e in h.iter())
+
+    def centrado(p):
+        jc = p.find(f"{motor.w('pPr')}/{motor.w('jc')}")
+        return jc is not None and jc.get(motor.w("val")) == "center"
+
+    for grupo in (trozo, todos):
+        iguales = {}
+        for p in grupo:
+            texto = motor._texto_vivo(p)
+            if (_SEPARADOR_DE_ESCENA.fullmatch(texto.strip()) and motor._nivel_de(p) is None
+                    and listas.de(p) is None and not motor._en_tabla(p) and not _colocado_a_mano(motor, p)):
+                iguales.setdefault(("".join(texto.split()), formato_de(p)), []).append(p)
+        if iguales:
+            return max(iguales.values(), key=lambda g: (len(g), centrado(g[0])))[0]
+    return None
+
+
+def _centrar(motor, ppr):
+    """Centrado y sin sangría, cada cosa en el sitio que le da el esquema de Word."""
+    orden = [motor.w(n) for n in motor._ORDEN_PPR]
+    for viejo in ppr.findall(motor.w("numPr")):
+        ppr.remove(viejo)
+    for nombre, atributo, valor in (("ind", "firstLine", "0"), ("jc", "val", "center")):
+        tag = motor.w(nombre)
+        for viejo in ppr.findall(tag):
+            ppr.remove(viejo)
+        nuevo = ppr.makeelement(tag, {})
+        nuevo.set(motor.w(atributo), valor)
+        detras = orden[orden.index(tag) + 1:]
+        ppr.insert(next((k for k, h in enumerate(ppr) if h.tag in detras), len(ppr)), nuevo)
+
+
+def _insertar(motor, ancla, textos, contador, antes=False, formato=None, separador=None):
+    """Párrafos nuevos marcados como insertados junto a `ancla`, con el estilo y la letra de
+    `formato` o, si no se dice otro, los de la propia `ancla`. Un separador de escena («***») toma
+    los de `separador`, el del autor; si su Word no tiene ninguno, va centrado y sin sangría."""
+    motor.op_insertar_despues(ancla, textos, TRACK_AUTHOR, True, contador, antes=antes)
+    nuevo = ancla
+    for texto in (reversed(textos) if antes else textos):
+        nuevo = nuevo.getprevious() if antes else nuevo.getnext()
+        ppr = nuevo.find(motor.w("pPr"))
+        es_separador = texto == "***"
+        molde = separador if es_separador and separador is not None else formato
+        letra = _letra_de(motor, ancla if molde is None else molde)
+        if molde is not None:
+            marca_de_parrafo = ppr.findall(motor.w("rPr"))  # la que dice «este salto es nuevo»
+            for e in list(ppr):
+                ppr.remove(e)
+            suyo = molde.find(motor.w("pPr"))
+            ppr.extend(copy.deepcopy(e) for e in (suyo if suyo is not None else ())
+                       if e.tag not in (motor.w("rPr"), motor.w("pageBreakBefore")))
+            ppr.extend(marca_de_parrafo)
+        # Un salto de sección o de página es de UN párrafo: copiado, se repetiría en cada uno.
+        for sobra in ("sectPr", "pPrChange") + (() if antes else ("pageBreakBefore",)):
+            for e in ppr.findall(motor.w(sobra)):
+                ppr.remove(e)
+        if es_separador and separador is None:
+            _centrar(motor, ppr)
+        if letra:
+            run = nuevo.find(f"{motor.w('ins')}/{motor.w('r')}")
+            rpr = run.makeelement(motor.w("rPr"), {})
+            rpr.extend(copy.deepcopy(h) for h in letra)
+            run.insert(0, rpr)
+
+
+def _tachar(motor, p, contador):
+    """Marca como borrado el párrafo entero. Los tramos cambian de sitio pero no se rehacen, así que
+    «rechazar» devuelve tabuladores, saltos y formato. Imágenes y comentarios se quedan."""
+    queda_algo = False
+    for run in list(p.iter(motor.w("r"))):
+        if next(a for a in run.iterancestors() if a.tag == motor.w("p")) is not p:
+            continue
+        if any(run.find(motor.w(n)) is not None for n in ("drawing", "pict", "object", "commentReference")) \
+                or any(h.tag.endswith("}AlternateContent") for h in run):
+            queda_algo = True
+            continue
+        padre = run.getparent()
+        marca = motor._marca("del", TRACK_AUTHOR, contador)
+        padre.insert(padre.index(run), marca)
+        marca.append(run)
+        for t in run.findall(motor.w("t")):
+            t.tag = motor.w("delText")
+    if queda_algo:
+        return  # el párrafo sigue: sostiene la imagen o el comentario
+    ppr = p.find(motor.w("pPr"))
+    if ppr is None:
+        ppr = p.makeelement(motor.w("pPr"), {})
+        p.insert(0, ppr)
+    rpr = ppr.find(motor.w("rPr"))
+    if rpr is None:
+        rpr = ppr.makeelement(motor.w("rPr"), {})
+        ppr.append(rpr)
+    rpr.insert(0, motor._marca("del", TRACK_AUTHOR, contador))
+
+
+def marcar_en_el_word(base, md, salida, modo, marca=None, hasta="", detras=""):
+    """Escribe en `salida` el Word `base` con el borrador marcado dentro (<w:ins>/<w:del>).
+
+    modo 'rewrite' → se tacha el texto del documento (que es UN capítulo) y entra el nuevo
+    modo 'section' → solo de `marca` hasta `hasta` (ver `_rango_de_seccion`)
+    modo 'insert'  → no se tacha nada; entra detrás del párrafo `detras`, o al final con «FIN»
+    """
+    nuevos = _parrafos_del_borrador(md)
+    motor = _motor_ooxml_intervenir()
+    w = motor.w
+    raiz = motor.D.leer_xml(base)
+    cuerpo = raiz.find(w("body"))
+    revisiones = {w(n) for n in ("ins", "del", "moveFrom", "moveTo", "pPrChange", "rPrChange",
+                                 "sectPrChange", "tblPrChange", "trPrChange", "tcPrChange")}
+    if any(e.tag in revisiones for e in raiz.iter()):
+        raise NoSePuede("Este Word tiene cambios sin aceptar. Ábrelo, acepta o rechaza los cambios, "
+                        "guárdalo y vuelve a pedirlo.")
+    todos = [p for p in cuerpo.iter(w("p")) if not _dentro_de(p, w("txbxContent"))]
+    contador = motor._siguiente_id(raiz)
+
+    if modo == "insert":
+        detras = (detras or "").strip()
+        if not detras:
+            raise NoSePuede("No sé detrás de qué párrafo va: pon en AFTER sus primeras palabras, "
+                            "o FIN para ponerlo al final.")
+        if detras.upper() == "FIN":
+            sueltos = [p for p in cuerpo if p.tag == w("p")]
+            con_texto = [p for p in sueltos if motor._texto_vivo(p).strip()]
+            if not sueltos:
+                raise NoSePuede("No encuentro dónde está el final del texto: tiene tablas o controles "
+                                "que no sé tocar.")
+            ancla = con_texto[-1] if con_texto else sueltos[-1]
+            if any(h.tag in (w("tbl"), w("sdt")) for h in ancla.itersiblings()):
+                ancla = sueltos[-1]
         else:
-            clean = re.sub(r'\*\*([^*]+)\*\*', r'\1', stripped)
-            clean = re.sub(r'\*([^*]+)\*', r'\1', clean)
-            _make_ins_para(doc, clean, author=author)
+            ancla = todos[_unico([motor._texto_vivo(p) for p in todos], detras)]
+            if motor._en_tabla(ancla):
+                raise NoSePuede("Ese párrafo está dentro de una de las tablas del documento y no sé insertar ahí.")
+        if ancla.find(f"{w('pPr')}/{w('sectPr')}") is not None:
+            raise NoSePuede("Justo ahí hay un salto de sección. Elige otro párrafo.")
+        # Detrás de un párrafo de texto manda su formato; detrás de un rótulo, el del texto del libro.
+        listas = motor.Listas(base)
+        formato = motor._prosa_del_documento(todos, listas) if _es_rotulo(motor, listas, ancla) else None
+        _insertar(motor, ancla, [t for t, _ in nuevos], contador, formato=formato,
+                  separador=_molde_de_separador(motor, listas, [], todos))
+    else:
+        if next(cuerpo.iter(w("tbl")), None) is not None:
+            raise NoSePuede("Este Word tiene tablas y no sé marcar la reescritura sin arriesgarlas.")
+        textos = [motor._texto_vivo(p) for p in todos]
+        if modo == "section":
+            ini, fin = _rango_de_seccion(motor, todos, textos, marca, hasta)
+        else:
+            ini, fin = 0, len(todos)
+        # Los separadores y las líneas en blanco del final separan de lo que sigue: se quedan.
+        while fin > ini and (not textos[fin - 1].strip()
+                             or _SEPARADOR_DE_ESCENA.fullmatch(textos[fin - 1].strip())):
+            fin -= 1
+        trozo = todos[ini:fin]
+        cabeza = next((p for p in trozo if motor._texto_vivo(p).strip()), None)
+        titulo = None
+        if cabeza is not None:
+            encabeza = motor._nivel_de(cabeza) is not None  # lleva estilo de título en el Word
+            if (nuevos[0][1] or encabeza) and _clave(motor._texto_vivo(cabeza)) == _clave(nuevos[0][0]):
+                trozo = trozo[trozo.index(cabeza) + 1:]  # el mismo título: se queda como está
+                nuevos = nuevos[1:]
+            elif encabeza:
+                if nuevos[0][1]:
+                    titulo, nuevos = nuevos[0][0], nuevos[1:]  # un título nuevo: sustituye al del Word
+                else:
+                    trozo = trozo[trozo.index(cabeza) + 1:]  # el borrador no trae título: el del Word se queda
+        if not trozo:
+            raise NoSePuede("No hay texto que cambiar en este documento.")
+        if not nuevos:
+            raise NoSePuede("El borrador solo trae el título: falta el texto.")
+        for p in trozo:
+            if motor._con_campo(p):
+                raise NoSePuede("Lo que hay que cambiar lleva campos de Word (un índice, referencias o "
+                                "numeración automática) y no sé conservarlos.")
+            if p.find(f"{w('pPr')}/{w('sectPr')}") is not None:
+                raise NoSePuede("Lo que hay que cambiar lleva un salto de sección en medio y no sé conservarlo.")
+            if next(p.iter(w("footnoteReference"), w("endnoteReference")), None) is not None:
+                raise NoSePuede("Lo que hay que cambiar lleva notas al pie o al final, y el texto nuevo "
+                                "las perdería.")
+        prosa = [p for p in trozo if motor._texto_vivo(p).strip() and motor._nivel_de(p) is None
+                 and not _SEPARADOR_DE_ESCENA.fullmatch(motor._texto_vivo(p).strip())]
+        # El formato es el que más se repite en el texto de lo que se cambia (o en el del documento):
+        # el último párrafo puede ser un «FIN» centrado o una lista (1-dic-2026).
+        listas = motor.Listas(base)
+        corrientes = [p for p in trozo if not _es_rotulo(motor, listas, p)]
+        formato = motor._prosa_del_documento(trozo, listas)
+        if formato is None:
+            formato = motor._prosa_del_documento(todos, listas)
+        if formato is None and corrientes:
+            formato = corrientes[-1]
+        # Primero entra lo nuevo (mientras el molde conserva su formato) y después se tacha.
+        _insertar(motor, prosa[-1] if prosa else trozo[-1], [t for t, _ in nuevos], contador, formato=formato,
+                  separador=_molde_de_separador(motor, listas, trozo, todos))
+        if titulo:
+            _insertar(motor, cabeza, [titulo], contador, antes=True)
+        for p in trozo:
+            _tachar(motor, p, contador)
+
+    with tempfile.TemporaryDirectory() as aparte:
+        hecho = os.path.join(aparte, "marcado.docx")
+        motor._escribir(base, raiz, hecho)
+        _entregar(hecho, salida)
+    return salida
+
+
+def documento_aparte(base, md, salida, modo, marca=None):
+    """Con el libro en un solo Word, lo nuevo va en su propio documento y el libro no se toca. De la
+    sección solo se comprueba que lo que el autor señaló exista y sea una sola cosa."""
+    if not md.strip():
+        raise NoSePuede("El borrador está vacío.")
+    if modo == "section":
+        if not (marca or "").strip():
+            raise NoSePuede("Me falta saber qué sección es: dame las primeras palabras de su primer párrafo.")
+        _unico(read_docx_text(base).split("\n\n"), marca)
+    with tempfile.TemporaryDirectory() as aparte:
+        hecho = os.path.join(aparte, "nuevo.docx")
+        if crear_con_motor_compartido(md, hecho, libro=True) is None:
+            md_to_docx(md, hecho, libro=True)
+        _entregar(hecho, salida)
+    return salida
+
+
+def _entregar(hecho, salida):
+    """Deja el Word en su sitio sin pisar nada: «x» falla si ya hay algo con ese nombre."""
+    with open(hecho, "rb") as f:
+        datos = f.read()
+    try:
+        destino = open(salida, "xb")
+    except FileExistsError:
+        raise NoSePuede(f"Ya hay un fichero que se llama {os.path.basename(salida)} y no se pisa.")
+    try:
+        with destino:
+            destino.write(datos)
+    except OSError:
+        os.remove(salida)  # es nuestro y está a medias
+        raise
 
 
 # ──────────────────────────────────────────────
@@ -616,10 +959,14 @@ def read_docx_text(docx_path):
     Lee el texto tal como quedaría aceptando los cambios pendientes: lo insertado cuenta, lo borrado
     (`w:del`/`w:delText`) no, y los códigos de campo (`w:instrText`, el índice) tampoco. Un párrafo
     por bloque, separados por una línea en blanco.
+
+    Cada imagen incrustada sale como «[imagen incrustada]» (4-nov-2026): sin marca, el pie de una
+    infografía quedaba solo y el informe de lectura lo dio por una infografía que faltaba.
     """
     import zipfile
     import xml.etree.ElementTree as ET
     W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
     with zipfile.ZipFile(docx_path) as z:
         raiz = ET.fromstring(z.read('word/document.xml'))
     cuerpo = raiz.find(W + 'body')
@@ -643,6 +990,9 @@ def read_docx_text(docx_path):
 
     for p in (cuerpo.iter(W + 'p') if cuerpo is not None else []):
         t = texto(p).strip()
+        imagenes = sum(1 for _ in p.iter(A + 'blip'))
+        if imagenes:
+            t = ' '.join(['[imagen incrustada]'] * imagenes + ([t] if t else []))
         if t:
             parrafos.append(t)
     return '\n\n'.join(parrafos)
@@ -678,10 +1028,17 @@ if __name__ == '__main__':
     parser.add_argument('--install', action='store_true', help='Instalar en ~/.awos/')
     parser.add_argument('--read', metavar='DOCX', help='Imprimir el texto de un .docx (solo biblioteca estándar)')
     parser.add_argument('--tracked', action='store_true', help='Marcar todo como inserción')
+    parser.add_argument('--libro', action='store_true',
+                        help='Es texto del libro, no un informe: se conservan las separaciones de escena y los guiones')
     parser.add_argument('--version', action='store_true', help='Incrementar versión automáticamente')
-    parser.add_argument('--base', help='Docx base para track changes')
+    parser.add_argument('--base', help='Word del autor: se escribe en una copia con los cambios marcados')
     parser.add_argument('--mode', choices=['rewrite', 'insert', 'section'], default='rewrite')
-    parser.add_argument('--section-marker', help='Texto que identifica la sección a reemplazar')
+    parser.add_argument('--section-marker', help='Primeras palabras del primer párrafo de la sección')
+    parser.add_argument('--section-end', default='',
+                        help='Primeras palabras del primer párrafo que NO se cambia, o FIN')
+    parser.add_argument('--after', default='', help='Primeras palabras del párrafo tras el que se inserta, o FIN')
+    parser.add_argument('--aparte', action='store_true',
+                        help='Con --base: lo nuevo va en su propio documento, sin marcas; el de --base solo se lee')
     args = parser.parse_args()
 
     if args.install:
@@ -698,12 +1055,16 @@ if __name__ == '__main__':
     if not args.input or not args.output:
         print('Uso: md2docx.py input.md output.docx ["Título"]')
         print('     md2docx.py input.md output.docx --version  (auto-versión)')
+        print('     md2docx.py capitulo.md capitulo.docx --libro  (texto del libro)')
         print('     md2docx.py input.md output.docx --base orig.docx --mode rewrite')
+        print('     md2docx.py input.md output.docx --base orig.docx --mode section --section-marker "…" --section-end "…"')
+        print('     md2docx.py input.md output.docx --base orig.docx --mode insert --after "…"')
+        print('     md2docx.py input.md output.docx --base libro.docx --mode rewrite --aparte')
         print('     md2docx.py --install')
         sys.exit(1)
 
     with open(args.input, 'r', encoding='utf-8') as f:
-        content = f.read()
+        content = quitar_cierre_nota(f.read())
 
     output = args.output
     version_num = None
@@ -712,15 +1073,19 @@ if __name__ == '__main__':
         output, version_num = get_next_version(args.output)
         print(f'Versión detectada: v{version_num} → {output}')
 
-    if args.base and os.path.exists(args.base):
-        result = create_tracked_revision(
-            base_docx_path=args.base,
-            new_md_content=content,
-            output_path=output,
-            mode=args.mode,
-            section_marker=args.section_marker,
-            version=version_num
-        )
+    if args.base:
+        try:
+            if not os.path.isfile(args.base):
+                raise NoSePuede(f'No encuentro el Word de partida: {args.base}')
+            if args.aparte:
+                result = documento_aparte(args.base, content, output, args.mode, args.section_marker)
+            else:
+                result = marcar_en_el_word(args.base, content, output, args.mode, args.section_marker,
+                                           args.section_end, args.after)
+        except NoSePuede as e:
+            sys.exit(print(f'✗ {e}') or 1)
+        except Exception as e:
+            sys.exit(print(f'✗ No he podido leer o escribir el Word: {e}') or 1)
     elif args.tracked:
         # Con marcas de revisión: sigue siendo cosa de python-docx, el motor compartido no las hace.
         result = md_to_docx(content, output, args.title, tracked=True)
@@ -728,9 +1093,9 @@ if __name__ == '__main__':
         # UN SOLO CONVERSOR: el camino simple prueba primero el motor compartido —tablas, citas,
         # #### y bloques de código de verdad, sin pip install—. Solo si no está o falla cae al
         # camino de siempre, y entonces sí hace falta python-docx.
-        result = crear_con_motor_compartido(content, output, args.title)
+        result = crear_con_motor_compartido(content, output, args.title, libro=args.libro)
         if result is None:
-            result = md_to_docx(content, output, args.title, tracked=False)
+            result = md_to_docx(content, output, args.title, tracked=False, libro=args.libro)
 
     print(f'✓ Word guardado: {result}')
     if version_num:

@@ -19,20 +19,26 @@ eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 echo "Folder: $CARPETA"
 bash "$ROOT/scripts/hi-context.sh" "$CARPETA"
+python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
 
 echo "=== CHAPTERS (latest versions) ==="
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA"
+# hi-manuscrito y no latest-chapters a secas: con la ruta de UN fichero, latest-chapters no
+# devolvía nada y el informe se quedaba sin capítulos ni medidas (28-nov-2026).
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista
 
 echo "=== PROSE BASELINE (prose_stats — cite these numbers in BLOCK F) ==="
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" | grep -vF '(no previous chapters)' | while IFS= read -r f; do
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista | grep -vF '(no previous chapters)' | while IFS= read -r f; do
   python3 "$ROOT/scripts/ai-parser/prose_stats.py" "$f"
 done
 
+echo "=== MANUSCRIPT (the whole text, to read with Read) ==="
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --a /tmp/humanink/manuscrito-editor.txt
+
 echo "=== OUTPUT ==="
-SLUG=$(basename "${ARGUMENTS%.*}" 2>/dev/null | tr ' ' '-' | tr '[:upper:]' '[:lower:]' || echo "manuscrito")
+SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
 DEST=$([ -d "$CARPETA" ] && echo "$CARPETA" || dirname "$CARPETA")
-OUT_MD="$DEST/informe-editor-${SLUG}.md"
-OUT_DOCX="$DEST/informe-editor-${SLUG}.docx"
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-editor-${SLUG}").md"   # « (2)» si ya hay uno
+OUT_DOCX="${OUT_MD%.md}.docx"
 echo "Report will be saved to: $OUT_MD"
 ```
 
@@ -46,12 +52,19 @@ Read in this order:
 
 The block above prints the standard voice/structure documents (style, bible, outline, author profile, promises, forbidden words, name canon) in one call. For `premisa.md` / `sinopsis.md`, Read them with the Read tool if they exist.
 
-**The manuscript:**
-- If $ARGUMENTS points to a `.md` or `.txt` file, read it directly.
-- If it points to a folder, list the available chapters and read them all if `--scope novel`, or ask which one to analyze if not specified.
+**The manuscript: do every `Read` the MANUSCRIPT block lists, in order, before writing a line.**
+It is the latest version of every chapter (the CHAPTERS list), read with the plugin's own reader
+(pending changes accepted), never the bible, a report or an old version. A developmental edit of
+the first chapters diagnoses the first chapters: the structure, the subplots and the pacing are
+only visible in the whole book. If the author asked for one chapter, read that one and say the
+report covers only it. If the block says «NO HAY MANUSCRITO», tell the author and ask for the path.
+If only part of the novel is present, say so and judge the structure as what it is (e.g. Act 1).
 
-The chapter list is in the CHAPTERS section of the block above (the lister returns `.docx` paths).
-Read each listed chapter with the Read tool (it reads `.md`, `.txt` and `.docx` directly). If the project keeps chapters as loose files instead, Read `$CARPETA/*.md` / `$CARPETA/*.txt` (Read tool).
+**What kind of book it is: the OBRA block is binding.** It says whether it is fiction or
+non-fiction, which genre or which class of essay, and where that came from. If it says **FALTA**,
+ask its three questions before anything else and save the answer with the `guardar` command it
+prints; only in a background run (nobody to ask) follow its PROPUESTOS rule. Never assume a
+thriller. For non-fiction, use the **ESSAY MODE** at the end of this file.
 
 ---
 
@@ -59,7 +72,7 @@ Read each listed chapter with the Read tool (it reads `.md`, `.txt` and `.docx` 
 
 Length follows the scope: a full novel usually takes 3,000–6,000 words to cover every block with examples, a single chapter far fewer. Do not pad to reach a figure. Be specific — quote the text when you diagnose a problem. Each section has its diagnosis + examples + concrete recommendations.
 
-**Genre lens first.** Read the whole report with the lens of the declared genre (`--genre`, the Studio's «EL GÉNERO ES» block, the author profile or the bible; if there is none, ask). Tension escalation, Scene/Sequel, hooks and cliff-hangers are what plot-driven genres demand (thriller, crime, romance, genre fantasy & SF, historical, horror). In literary, visionary or choral fiction, judge the book by its own design —progression of meaning, image or voice— and do not flag as a defect what the genre allows: a slow pace, an open or contemplative ending, a scene without Scene/Sequel structure. The bar is fixed: the lens changes what is judged, not how much is demanded.
+**Genre lens first.** Read the whole report with the lens of the genre the OBRA block gives (from the command, the Studio's «EL GÉNERO ES» block, the author profile or the bible; if it says FALTA, ask). Tension escalation, Scene/Sequel, hooks and cliff-hangers are what plot-driven genres demand (thriller, crime, romance, genre fantasy & SF, historical, horror). In literary, visionary or choral fiction, judge the book by its own design —progression of meaning, image or voice— and do not flag as a defect what the genre allows: a slow pace, an open or contemplative ending, a scene without Scene/Sequel structure. The bar is fixed: the lens changes what is judged, not how much is demanded.
 
 ---
 
@@ -300,18 +313,44 @@ The elements that work well and that a hasty revision could break. The author ne
 
 ## 3. Save the report in Word
 
-The output paths (`$OUT_MD`, `$OUT_DOCX`) were computed in the first block. Write the complete
-report to `$OUT_MD` using the Write tool. Then convert and record the invocation — one block
-(estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
+The first block printed the output path («Report will be saved to: …»). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten.
+Write the complete report there with the Write tool. **«Comillas españolas» are only for literal quotes from the manuscript**
+— they are checked against the text; for anything else (a label, a reference author) use “comillas
+inglesas”. At the very end of the report, and only there, add this exact data block with your
+overall score (0–10, one decimal) and one sentence — the integrated report reads it, and it does not
+appear in the Word:
+
+````
+```json
+{"nota": 6.5, "resumen": "una frase"}
+```
+````
+
+Then check, convert and record the invocation — one block. Replace `<ruta del .md>` with that path,
+and estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it (shell variables do
+not survive from one block to the next, so this block computes what it needs):
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Editorial report — $(basename ${CARPETA})"
-[ $? -eq 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
+OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+# Las citas: cada «…» del informe tiene que estar en el libro, tal cual. Con una falsa no hay Word.
+# (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
+python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"
+if [ $? -eq 1 ]; then echo "✗ Sin Word todavía: arregla esas citas en $OUT_MD y vuelve a pasar este bloque."; else
+# Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
+python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Editorial report — $(basename "$CARPETA")"; HECHO=$?
+# Dentro del informe integrado (HI_CONSERVAR_MD=1) el .md se queda: con él se monta el Word conjunto.
+[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
 bash "$ROOT/scripts/hi-log.sh" awos-editor "Developmental Editor (06)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+fi
 ```
+
+**If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it,
+rewrite the `.md` and run the block again. Never deliver the report with a false quote.
 
 ---
 
@@ -333,12 +372,35 @@ Style: [coherence with estilo.md: yes / no / no reference]
 
 ✅ Don't touch: [main strength]
 
-File: informe-editor-[slug].docx
+File: [the file name in the «✓ Word ready» line]
 ```
 
 → "Once you've resolved the structural urgencies, use `/humanink:reader` for a second reading and `/humanink:copyeditor` for the final polish."
 
 *Word file in predefined format: Times New Roman 12, 1.5 spacing, Heading 1/2 as sections.*
+
+---
+
+## ESSAY MODE (non-fiction)
+
+When the OBRA block says the book is non-fiction (essay, memoir, manual…), keep the A–H skeleton
+and the same bar, but read each block as what that kind of book has. First write the three working
+documents the OBRA block asks for (the thesis in one sentence, the map of arguments, the inventory
+of evidence with its source) and use them throughout.
+
+| Block | In a novel | In non-fiction |
+|---|---|---|
+| A — Structure | plot, subplots, throughlines | the thesis and the line of argument: does each part advance it, in an order the reader can follow? Lines of argument opened and never closed |
+| B — Scenes | function, Scene/Sequel, openings and closings | the chapter and the section: what each one proves, how it opens (the question) and closes (what the reader now knows) |
+| C — Characters | protagonist, antagonist, secondary | the **reader-addressee** (who it is for, what they already know) and the author's stance and authority; in memoir, the narrator as a character |
+| D — Dialogue | dialogue | the voices it quotes: experts, cases, testimonies — are they sourced, are they doing work? |
+| E — Descriptions | imagery, density | examples, cases, anecdotes and data: do they illustrate, are they memorable, is there too much or too little? |
+| F — Style | voice, rhythm, craft patterns | the same, plus clarity, jargon and the distance from the reader |
+| G — Pacing | temperature, dead chapters | density of ideas per chapter, repetition, chapters that add nothing to the thesis |
+| H — Diagnosis | urgencies, strengths, plan | the same |
+
+Do not judge what this kind of book does not have: no Scene/Sequel, no arcs, no cliff-hangers in an
+essay. Say in BLOCK A that the report is in essay mode and why.
 
 ---
 

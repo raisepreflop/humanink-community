@@ -22,15 +22,61 @@ MODO="genero"
 echo "$ARGS" | grep -qi "\-\-trends" && MODO="tendencias"
 echo "$ARGS" | grep -qi "\-\-amazon"     && MODO="amazon"
 
-# Genre/topic = --genre if given, else the --goal text, else the leftover after stripping flags/paths:
-GENERO="${GENRE:-${GOAL:-$CHAPTER}}"
+# Qué libro es (sin --guardar: un análisis de mercado de «un género cualquiera» no debe pisar lo
+# que el autor declaró de su libro). Con un manuscrito delante, el género del libro manda.
+eval "$(python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --shell 2>/dev/null | sed 's/^/OBRA_/')"
+# Genre/topic = --genre if given, else the --goal text, else the book's (OBRA), else the leftover:
+GENERO="${GENRE:-${GOAL:-${OBRA_GENERO:-${OBRA_CLASE:-$CHAPTER}}}}"
 
 echo "Mode: $MODO"
 echo "Genre/topic: $GENERO"
+SALIDA="$CARPETA"; [ -f "$SALIDA" ] && SALIDA="$(dirname "$SALIDA")"
+SLUG=$(echo "$GENERO" | tr '[:upper:]' '[:lower:]' | tr ' /' '-' | tr -cd '[:alnum:]-'); SLUG="${SLUG:-mercado}"
+
+# Los avisos del buscador se quedan a la vista: un libro que «NO SE HA CARGADO» no es lo mismo que no tener libro.
+MANUS=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista | grep -vF '(no previous chapters)')
+# Con un libro delante, el informe lleva su nombre, como los demás (informe-lectura-<libro>…): dos libros
+# del mismo género en una carpeta se pisaban «analisis-negra.md». Y empieza por «informe-mercado-», que el
+# buscador del manuscrito reconoce como informe: «analisis-libro-v3-…» lo habría tomado por la v3 del
+# libro (equipo rojo, 28-nov-2026).
+if [ -n "$MANUS" ]; then
+  NOMBRE="informe-mercado-$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)-${SLUG}"
+else
+  NOMBRE="analisis-${SLUG}"
+fi
+# « (2)» si ya hay un informe con ese nombre: no se escribe encima.
+echo "Report will be saved to: $(python3 "$ROOT/scripts/hi-libre.py" base "$SALIDA/${NOMBRE}").md"
+if [ -n "$MANUS" ]; then
+  python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS"
+  echo "=== THE BOOK (a sample from beginning, middle and end, to read with Read) ==="
+  python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --muestra 8000 --a /tmp/humanink/manuscrito-mercado.txt \
+    || echo "⚠️ no he podido leer el manuscrito"
+fi
 ```
+
+If the block says «EL MANUSCRITO NO SE HA CARGADO» or «no he podido leer el manuscrito», say it to
+the author at the top of your answer, with the reason the block gives: what you deliver is then an
+analysis of the genre or subject, not of their book. («No hay manuscrito» on its own is normal when
+they only asked about a genre.)
 
 If `GENERO` is empty and the mode is `genero`, show the complete map and ask:
 > "Which genre or subgenre do you want to analyze? You can indicate a main genre, a specific subgenre, or describe your idea to me and I'll tell you where it fits."
+
+**When there is a manuscript** (the block printed THE BOOK), this is the market report **of that
+book**, not of a genre in the abstract. The OBRA block is binding: fiction or non-fiction, the
+genre or the class of essay, and the channel it sells through. Do every `Read` THE BOOK lists, and
+then:
+- §1–§7 analyse the genre the book is in, and say at each point where this book stands in it.
+- §8 (positioning sheet) is about this book: its comparables, its hook, its length against the
+  genre's (the measured words, not an estimate).
+- Add **§9 · Three changes for the market**: three concrete changes, each tied to a chapter or a
+  part of the book, that would bring it closer to its readers (a promise the opening does not make,
+  a length off the genre's range, a comparable the blurb should name…). Quote the book only
+  literally, in «comillas españolas»; for anything else use “comillas inglesas”.
+- **Never invent data**: no sales figures, rankings, print runs or titles you are not sure of. The
+  internal map is a 2024-2025 snapshot and is cited as such.
+- If it says FALTA, ask its three questions before anything else; in a background run, follow
+  its PROPUESTOS rule. Never assume a thriller.
 
 ---
 
@@ -171,91 +217,33 @@ If `GENERO` is empty and the mode is `genero`, show the complete map and ask:
 
 ---
 
-### BISAC codes — complete fiction reference
+### BISAC headings and Amazon categories — there is no list here, on purpose
 
-| BISAC Code | Category |
-|---|---|
-| FIC000000 | FICTION / General |
-| FIC002000 | FICTION / Action & Adventure |
-| FIC009000 | FICTION / Fantasy / General |
-| FIC009010 | FICTION / Fantasy / Epic |
-| FIC009020 | FICTION / Fantasy / Dark |
-| FIC009100 | FICTION / Fantasy / Historical |
-| FIC009110 | FICTION / Fantasy / Romantic |
-| FIC009120 | FICTION / Fantasy / Urban |
-| FIC010000 | FICTION / Fairy Tales, Folk Tales, Legends & Mythology |
-| FIC014000 | FICTION / Gothic |
-| FIC015000 | FICTION / Historical / General |
-| FIC015020 | FICTION / Historical / Medieval |
-| FIC021000 | FICTION / Literary |
-| FIC022000 | FICTION / Mystery & Detective / General |
-| FIC022010 | FICTION / Mystery & Detective / Amateur Sleuth |
-| FIC022020 | FICTION / Mystery & Detective / Cozy |
-| FIC022040 | FICTION / Mystery & Detective / Police Procedural |
-| FIC022060 | FICTION / Mystery & Detective / Traditional British |
-| FIC022080 | FICTION / Mystery & Detective / Women Sleuths |
-| FIC024000 | FICTION / Occult & Supernatural |
-| FIC027000 | FICTION / Romance / General |
-| FIC027020 | FICTION / Romance / Contemporary |
-| FIC027050 | FICTION / Romance / Fantasy |
-| FIC027070 | FICTION / Romance / Gothic |
-| FIC027080 | FICTION / Romance / Historical / General |
-| FIC027110 | FICTION / Romance / Military |
-| FIC027260 | FICTION / Romance / Sports |
-| FIC028000 | FICTION / Science Fiction / General |
-| FIC028010 | FICTION / Science Fiction / Action & Adventure |
-| FIC028020 | FICTION / Science Fiction / Apocalyptic & Post-Apocalyptic |
-| FIC028030 | FICTION / Science Fiction / Cyberpunk |
-| FIC028060 | FICTION / Science Fiction / Space Opera |
-| FIC031000 | FICTION / Thrillers / General |
-| FIC031010 | FICTION / Thrillers / Legal |
-| FIC031020 | FICTION / Thrillers / Psychological |
-| FIC031050 | FICTION / Thrillers / Suspense |
-| FIC031060 | FICTION / Thrillers / Medical |
-| FIC032000 | FICTION / War & Military |
-| FIC037000 | FICTION / Biographical |
-| FIC045000 | FICTION / Family Life / General |
-| FIC050000 | FICTION / Crime |
-| FIC055000 | FICTION / Noir |
-| FIC066000 | FICTION / Small Town & Rural |
-| FIC070000 | FICTION / Women |
-| FIC071000 | FICTION / Coming of Age |
-| FIC072000 | FICTION / Hispanic & Latino |
-| FIC073000 | FICTION / Ghost |
-| FIC074000 | FICTION / LGBTQ+ / General |
-| FIC074010 | FICTION / LGBTQ+ / Gay |
-| FIC074020 | FICTION / LGBTQ+ / Lesbian |
-| FIC074030 | FICTION / LGBTQ+ / Bisexual, Transgender, Queer |
-| YAF000000 | YOUNG ADULT FICTION / General |
-| YAF010000 | YOUNG ADULT FICTION / Fantasy / General |
-| YAF058160 | YOUNG ADULT FICTION / Romance / General |
-| TRU000000 | TRUE CRIME / General |
-| TRU003000 | TRUE CRIME / Murder & Mayhem |
+Both lists change, and a code written from memory is usually the code of something else. **Never
+write a BISAC code or an Amazon path from memory.** These rules hold in every mode and for every
+kind of book:
 
-### Amazon.es — main fiction categories
+**BISAC**
+- Give the **heading in words**, in English, as BISG writes them: area / subject / detail (for
+  example `FICTION / Thrillers / Psychological`, `SELF-HELP / Personal Growth / General`).
+- The area comes from OBRA (or, without a manuscript, from the genre the author asked about).
+  Fiction goes under FICTION (YOUNG ADULT FICTION or JUVENILE FICTION if that is its reader).
+  Non-fiction **never** goes under FICTION: look for the area of its class and its subject
+  (BUSINESS & ECONOMICS, SELF-HELP, PSYCHOLOGY, PHILOSOPHY, HISTORY, SCIENCE, SOCIAL SCIENCE,
+  POLITICAL SCIENCE, «MIND, BODY, SPIRIT», RELIGION, TRUE CRIME, BIOGRAPHY & AUTOBIOGRAPHY…).
+- Give a **code** only if you have read it **in this session** on that area's page at BISG, next to
+  that same heading (`https://www.bisg.org/complete-bisac-subject-headings-list` links to them:
+  `/fiction`, `/self-help`, `/business-and-economics`, `/mind-body-spirit`…), and only if you have a tool that opens web
+  pages. Otherwise write «código: míralo en la página del área, en bisg.org» and nothing else.
 
-| Amazon.es Category | Full path |
-|---|---|
-| Crime and suspense novel | Libros › Literatura y ficción › Novela negra y suspense |
-| Thriller and suspense | Libros › Literatura y ficción › Thriller y suspense |
-| Psychological suspense | Libros › Literatura y ficción › Thriller y suspense › Suspense psicológico |
-| Action thriller | Libros › Literatura y ficción › Thriller y suspense › Thrillers de acción |
-| Political thriller | Libros › Literatura y ficción › Thriller y suspense › Thrillers políticos |
-| Contemporary romance | Libros › Literatura y ficción › Romance › Romántica contemporánea |
-| Romantic fantasy (Romantasy) | Libros › Literatura y ficción › Romance › Romántica de fantasía |
-| Historical romance | Libros › Literatura y ficción › Romance › Romántica histórica |
-| Erotica | Libros › Literatura y ficción › Erótica |
-| Epic fantasy | Libros › Ciencia ficción y fantasía › Fantasía › Épica |
-| Dark fantasy | Libros › Ciencia ficción y fantasía › Fantasía › Oscura |
-| Urban fantasy | Libros › Ciencia ficción y fantasía › Fantasía › Urbana |
-| Science fiction | Libros › Ciencia ficción y fantasía › Ciencia ficción |
-| Dystopia | Libros › Ciencia ficción y fantasía › Ciencia ficción › Distopía |
-| Horror | Libros › Terror, fantasmas y locura |
-| Historical novel | Libros › Literatura y ficción › Literatura histórica |
-| Literary fiction | Libros › Literatura y ficción › Literatura y ficción general |
-| YA fiction | Libros › Juvenil › Juvenil ficción |
-| True crime | Libros › No ficción › Crimen real |
-| Adventure and action | Libros › Literatura y ficción › Aventura |
+**Amazon**
+- KDP lets the author choose **three** categories. Propose three, from the widest to the narrowest.
+- The category tree changes over time and is different in each store and for each format (Kindle
+  ebook, paperback, hardcover). A path is exact only if you have read it **in this session** in that
+  store. Otherwise describe the section in words and mark it «por confirmar en el selector de KDP».
+- Always add how to confirm them: in KDP, on the book's details page, first set the audience and the
+  primary marketplace and then open «Choose categories». The list it offers is the one that counts.
+- Never promise a position or a bestseller badge: you have no sales data for any category.
 
 ---
 
@@ -266,6 +254,14 @@ If `GENERO` is empty and the mode is `genero`, show the complete map and ask:
 ### MODE: genero
 
 Produce the complete market intelligence report for the requested genre/subgenre.
+
+**Non-fiction** (OBRA says essay, manual or memoir, or the subject asked about is not fiction): same
+sections, read for that kind of book. «Genre» is the class and the subject; «subgenre», the narrower
+subject. §4: in place of POV, tropes and plot, compare who each author is and what authority they
+write from, the approach or method, the structure (parts, chapters, exercises), the evidence and
+sources, the length and the opening pages (a memoir does keep voice and structure). §6: what is
+saturated and what is missing are subjects, approaches and angles. §8: the exact subject, the reader's
+problem or question, and what this book answers that its comparables don't.
 
 **Report structure:**
 
@@ -407,22 +403,20 @@ For the 5 best-selling books of the genre/subgenre, analyze:
 **Comparable author keywords (AMS):**
 [5 names of authors that your reader searches for on Amazon]
 
-### Recommended Amazon.es categories
+### The three Amazon categories (Amazon.es)
 
-**Main category (where there is more traffic):**
-[Full path on Amazon.es]
+> Se eligen tres en KDP. El árbol cambia con el tiempo, la tienda y el formato: confírmalas en el
+> selector de KDP, después de poner el público y la tienda principal.
 
-**Secondary category (where you can rank more easily):**
-[Full path — subgenre or niche with less competition]
+**1. Main** (the section its reader browses): [section in words, or the exact path if you read it today] — [por confirmar / leída hoy en Amazon.es]
+**2. Subgenre** (a narrower section, closer to the book): [...] — [...]
+**3. Niche** (the narrowest one that still describes the book): [...] — [...]
 
-**Springboard category** (small niche where reaching #1 is possible):
-[The least competitive category where this book can win the bestseller badge]
+### BISAC headings
 
-### BISAC codes
-
-**Main code:** [code + description]
-**Secondary code:** [code + description]
-**Tertiary code** (if applicable): [code + description]
+**Main:** [AREA / Subject / Detail] — [código leído hoy en bisg.org, or «código: míralo en la página del área, en bisg.org»]
+**Secondary:** [...] — [...]
+**Tertiary** (if applicable): [...] — [...]
 
 ### Recommended price for KDP
 
@@ -475,7 +469,7 @@ For the 5 best-selling books of the genre/subgenre, analyze:
 **Subgenre:** [...]
 **Comparable titles:** "[Title 1]" meets "[Title 2]"
 **For readers of:** [reference authors]
-**One-sentence hook:** [What makes this novel different from the rest of the subgenre]
+**One-sentence hook:** [What makes this book different from the others on its shelf]
 **Tone:** [...]
 **Recommended length:** [N words] (based on the genre's bestsellers)
 
@@ -534,11 +528,11 @@ Specific optimization for Amazon KDP of the indicated genre.
 
 Produce:
 1. List of 30 keywords optimized for Amazon.es
-2. The 2 optimal categories (traffic + ranking)
-3. Springboard category to obtain the #1 bestseller badge
-4. BISAC codes (main + secondary)
-5. Recommended price for ebook and paperback
-6. 7 lines of text for the book description on Amazon (with basic KDP HTML)
+2. The three categories (main, subgenre, niche), with the rules of section 2: exact only if you read
+   them today, otherwise «por confirmar en el selector de KDP»
+3. BISAC headings in words (main + secondary), with a code only if you read it today at bisg.org
+4. Recommended price for ebook and paperback
+5. 7 lines of text for the book description on Amazon (with basic KDP HTML)
 
 ```html
 <!-- Amazon KDP description template -->
@@ -554,6 +548,10 @@ Produce:
 
 <p><em>[Closing sentence with the genre's tone — dark, romantic, epic, as appropriate]</em></p>
 ```
+
+For non-fiction the three paragraphs are: the reader's problem or question · what the book gives (the
+idea or the method, with no promise it doesn't keep) · what the reader will understand or be able to
+do. The closing sentence is clear and concrete.
 
 ---
 
@@ -571,15 +569,39 @@ If there are documents: cross the genre analysis with the author's real project.
 
 ## 5. Save the report to Word
 
+Write the report with the Write tool to the path the first block printed («Report will be saved
+to: …»). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. When it is about a manuscript, end it —and only there— with this exact data block, your
+market-fit score (0–10, one decimal) and one sentence; the integrated report reads it and it does
+not appear in the Word:
+
+````
+```json
+{"nota": 6.5, "resumen": "una frase"}
+```
+````
+
+Then convert it, replacing `<ruta del .md>` with that path (shell variables do not survive from one
+block to the next, so this block computes what it needs):
+
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-SLUG=$(echo "$GENERO" | tr '[:upper:]' '[:lower:]' | tr ' /' '-' | tr -cd '[:alnum:]-')
-OUT_MD="$CARPETA/analisis-${SLUG}.md"
-OUT_DOCX="$CARPETA/analisis-${SLUG}.docx"
-
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Market analysis — $GENERO"
-[ $? -eq 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ -f "$OUT_DOCX" ] && echo "✓ Report saved: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"   # y por --conservar (el informe integrado)
+OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+# Las citas del libro, si lo hay: cada «…» tiene que estar en él, tal cual. Contra el libro de la
+# carpeta, no contra un .txt de /tmp, que pudo dejar otro libro (equipo rojo, 28-nov-2026); y contra
+# el libro entero, no la muestra: el informe puede citar algo que la muestra no trae.
+MANUS=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista 2>/dev/null | grep -vF '(no previous chapters)')
+if [ -n "$MANUS" ]; then
+  python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"
+  [ $? -eq 1 ] && echo "✗ Arregla esas citas en $OUT_MD (cópialas tal cual o quítalas) y vuelve a pasar este bloque." && exit 0
+fi
+# Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
+python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Market analysis — $(basename "${OUT_MD%.md}" | sed -E 's/^(analisis|informe-mercado)-//; s/ \([0-9]+\)$//')"; HECHO=$?
+# Dentro del informe integrado (--conservar o HI_CONSERVAR_MD=1) el .md se queda: con él se monta el Word conjunto.
+[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -589,14 +611,15 @@ python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$
 ```
 📊 **Market Analyst — report ready**
 Genre analyzed: [genre/subgenre]
-File: analisis-[slug].docx
+File: [the file name in the «✓ Word ready» line]
 
 Market: [trend + opportunity in one sentence]
 Reader: [profile in one sentence]
 Direct competition: [N titles analyzed]
 Niche opportunity: [the clearest one]
 
-Keywords: [N] · Amazon categories: [N] · BISAC: [codes]
+Keywords: [N] · Amazon categories: 3 [por confirmar en KDP / leídas hoy] · BISAC: [main heading, in words]
+[Only if the manuscript was not loaded: say it here, with the reason, and that this is not an analysis of their book]
 
 → Recommended next step: /humanink:coach --bible to develop the project
 ```
@@ -610,5 +633,7 @@ At the end of each run, Claude estimates the tokens used (`tokens_in` ≈ words 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
+MODO="genero"; echo "$ARGUMENTS" | grep -qi "\-\-trends" && MODO="tendencias"; echo "$ARGUMENTS" | grep -qi "\-\-amazon" && MODO="amazon"
 bash "$ROOT/scripts/hi-log.sh" awos-analista "Market Analyst (02)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```

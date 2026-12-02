@@ -54,3 +54,15 @@ def destinos(carpeta, build):
     if len(libros_en(carpeta)) <= 1:
         fuera.append(base)
     return fuera
+
+
+if __name__ == "__main__":
+    # `python3 libros.py libro <manuscrito>` → el nombre del libro tal como va en los ficheros:
+    # «El_que_piensa_lidera-v5.docx» → «el-que-piensa-lidera». El lector lo pone en su informe-lectura-
+    # <libro>-v<N>.json para que la comparación de versiones (pasadas.mjs) lo encuentre (4-nov-2026).
+    import sys
+    from _utf8 import salida_en_utf8
+    salida_en_utf8()
+    if len(sys.argv) != 3 or sys.argv[1] != "libro":
+        sys.exit("uso: libros.py libro <manuscrito>")
+    print(carpeta_de_libro(libro_de(sys.argv[2].rstrip("/\\"))))

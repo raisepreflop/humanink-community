@@ -15,77 +15,62 @@ por ruta falla siempre, subiendo el fichero funciona.
 En HumanInk para Word y en el Studio esto no pasa: ahí el motor corre en su ordenador y la ruta es
 la vía buena.
 
-## 0-1. Safety snapshot + read the file — one block, one turn
+## 1. Corrige SOLO lo que te han pedido
 
-Preserve the original so you can undo, then print the text to correct. The argument is the path
-to the file to copyedit (`$FOLDER` holds it after parsing):
+Un autor que pide «el prólogo y el capítulo 22» espera dos secciones, no ochenta mil palabras ni
+ocho minutos de espera. **El alcance se decide ANTES de leer.** Lo caro no es corregir: es meterse
+el libro entero en la cabeza para acabar tocando dos capítulos. Por eso lo decide el script, que
+guarda una copia del original, busca las secciones que nombra el autor y te enseña **solo ese
+texto**. No abras el manuscrito por tu cuenta.
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 ARCHIVO="$FOLDER"
-PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
-$PYTHON -X utf8 -c "
-import shutil, sys, time
-from pathlib import Path
-src = Path(sys.argv[1])
-snapdir = src.parent / '.awos-snapshots'
-snapdir.mkdir(exist_ok=True)
-dst = snapdir / (time.strftime('%Y%m%d-%H%M%S') + '-' + src.name)
-shutil.copy2(src, dst)
-print(f'Snapshot: {dst}')
-" "$ARCHIVO"
-
-echo "=== TEXT TO CORRECT ==="
-case "$ARCHIVO" in
-  *.docx)
-    python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" --read "$ARCHIVO" 2>/dev/null \
-      || npx mammoth "$ARCHIVO" --output-format=text 2>/dev/null \
-      || echo "(no docx extractor available — Read the file with the Read tool)" ;;
-  *) echo "(plain text file — read it with the Read tool)" ;;
-esac
+python3 "$ROOT/scripts/hi-correccion.py" leer "$ARCHIVO" --alcance "$CHAPTER"
+echo "LEIDO=$?"
 ```
 
-Mention at the end: "Original preserved in `.awos-snapshots/` — say \"restore the snapshot\" to undo."
+- **`LEIDO=0`**: di en una línea qué vas a corregir, según `ALCANCE` y `PALABRAS`. «Voy a por el
+  prólogo y el capítulo 22; el resto no lo toco.» Si es el documento entero, avisa de lo que tarda:
+  «Son 84.000 palabras, así que esto lleva un rato.» Si sale `FALTA=`, di también qué no aparece.
+  **Comprueba que `ALCANCE` es lo que dice `PETICION`.** Si no lo es, repite el bloque cambiando
+  `--alcance "$CHAPTER"` por `--secciones "…"` con los id del índice: `"prologo,22"`, `"3.2"` (una
+  escena), `"p12-40"` (párrafos) o `"todo"`.
+- **`LEIDO=3`**: lo que pide **no aparece** en el documento. Enséñale el índice y para. No corrijas
+  otra cosa en su lugar.
+- **`LEIDO=2`**: no se puede seguir. Di lo que dice y para. Si es porque te ha dado una carpeta,
+  salen los ficheros: pregúntale cuál. Solo puedes elegir tú si ha nombrado uno que no admite duda
+  (pide «el capítulo 22» y hay un único `cap-22.docx`). Entonces repite el bloque con su ruta
+  (`ARCHIVO="/ruta/cap-22.docx"`), **pon esa misma línea en el bloque del paso 4** y di cuál has
+  cogido. Con dos versiones del mismo capítulo hay duda: pregunta.
 
-If the file is `.md` or `.txt`, read it directly with `Read`.
-
-## 1·bis. Corrige SOLO lo que te han pedido
-
-`hi-args.py` extrae `$CHAPTER` de la instrucción. Un autor que pide «el prólogo y el capítulo 22»
-espera dos secciones, no ochenta mil palabras ni ocho minutos de espera.
-
-**Y el alcance se decide ANTES de leer, no después.** Lo caro no es corregir: es meterse ochenta
-mil palabras en la cabeza para acabar comentando dos capítulos. Si la instrucción nombra secciones,
-localízalas primero —por sus encabezados— y **quédate solo con ese texto**; no arrastres el resto
-por las tres pasadas. Es la diferencia entre ocho minutos y uno.
-
-**Antes de empezar, decide el alcance y dilo en una línea:**
-
-- Si `$CHAPTER` o la instrucción nombran capítulos, prólogo, escenas o un intervalo («del 3 al 7»),
-  **localiza esas secciones y trabaja solo sobre ellas**. Empieza tu respuesta diciendo qué vas a
-  corregir: «Voy a por el prólogo y el capítulo 22; el resto no lo toco.»
-- Si no se nombra nada, es el documento entero. Dilo también, y avisa de lo que va a tardar: «Son
-  84.000 palabras, así que esto lleva un rato.»
-- Si lo que se pide **no aparece** en el documento, dilo y para. No corrijas otra cosa en su lugar.
-
-Solo si el alcance es el documento entero y **supera las 5000 palabras**, trocéalo (bloques de
-~4000, cortando en fin de párrafo).
+El texto sale por párrafos numerados. Si es largo viene en tramos (`TEXTO_01`, `TEXTO_02`…): lee
+uno con Read, haz sus pasadas, escribe su propuesta y pasa al siguiente. **No los leas todos de
+golpe**, y no te saltes ninguno.
 
 ## 2. Three correction passes
 
 **Author's banned-words list:** if `estilo/prohibidas.md` exists in the project folder, read it first: it contains words and verbal tics the author vetoes. Remove or replace them in Pass 1, and never introduce them yourself.
 
-For each block of text, apply the three passes in sequence:
+For each block of text, apply the three passes in sequence. Each pass **signs its own changes**: in
+Word the author sees who made each one and can accept or reject a whole pass. Put every change in
+the pass it belongs to — a missing accent signed as «línea» cannot be told apart from a rewording.
 
-### Pass 1 — Line edit
+### Pass 1 — Line edit (`"pasada": "línea"`)
 Improve clarity, rhythm and word choice. Remove redundancies. Vary sentence structure.
 **Do not add content or change the plot.**
 
-### Pass 2 — Copy edit
-Grammar, punctuation, agreement, accents, spelling consistency.
+### Pass 2 — Copy edit (`"pasada": "estilo"`)
+Grammar, sentence punctuation (commas, semicolons, full stops), agreement, verb tenses, wrong or
+inconsistent word forms.
 **Do not reword sentences.**
+
+### Pass 3 — Proofread (`"pasada": "ortotipografía"`)
+Spelling and accents, typos, double spaces, wrong capitalization, paired marks, and the whole list
+below.
+**If it is correct, leave it alone: no change for that paragraph.**
 
 #### Ortotipografía española — la lista concreta, no "revisa la puntuación"
 
@@ -120,8 +105,9 @@ Y el resto, por orden de frecuencia real:
 
 #### La cursiva se MARCA, no se menciona
 
-Nombrar la categoría no basta. **Búscalas activamente y márcalas** con
-`*asteriscos*` — eso se convierte en cursiva de verdad en el .docx que recibe el autor.
+Nombrar la categoría no basta. **Búscalas activamente y márcalas**: en «reemplazar» van entre
+`*asteriscos*` (`"buscar": "grosso modo"`, `"reemplazar": "*grosso modo*"`) y en el Word salen en
+cursiva de verdad, como un cambio marcado más: el autor lo acepta o lo rechaza.
 
 **Locuciones y expresiones latinas no asimiladas: cursiva, y sin tildes.**
 
@@ -145,68 +131,119 @@ todo el libro, comillas inglesas en todo el libro—, **no lo cambies en silenci
 dilo en el informe. La coherencia del autor manda sobre la preferencia de la RAE; lo que no vale
 es la mezcla.
 
-### Pass 3 — Proofread
-Only typos, double spaces, wrong capitalization, paired marks.
-**If it is correct, return it unchanged.**
+#### Antes de cerrar cada tramo
 
-Cierra comprobando que **cada raya de apertura de inciso tiene su pareja** cuando el parlamento
-continúa, y que no ha quedado ningún `-` ni `–` haciendo de raya. Es lo que más se cuela: un
-párrafo corregido a mano y otro no, y el libro sale con las dos formas.
+Comprueba que **cada raya de apertura de inciso tiene su pareja** cuando el parlamento continúa, y
+que no ha quedado ningún `-` ni `–` haciendo de raya. Es lo que más se cuela: un párrafo corregido
+y otro no, y el libro sale con las dos formas.
 
 ## 2·bis. Si el autor ha pedido algo concreto
 
 Cuando `$ARGUMENTS` nombra un problema —"espaciado de rayas de inciso", "los gerundios", "las
 comas de más"—, eso **no** sustituye a las tres pasadas: se añade como una pasada propia sobre
-todo el texto, y en el informe va su recuento aparte. El autor que pide zoom sobre algo ya sabe
-que está ahí; lo que espera es que se lo saques entero, no una muestra.
+todo el texto del alcance, y en el informe va su recuento aparte. Esos cambios llevan
+`"pasada": "pedido"` y en `"etiqueta"` lo que pidió, en dos o tres palabras y **siempre igual**
+(«rayas de inciso»): en Word salen con ese nombre. **Lo pedido gana**: si un cambio es de lo que
+pidió y además de otra pasada (un gerundio que también mejora la línea), va en «pedido». El autor
+que pide zoom sobre algo ya sabe que está ahí; lo que espera es que se lo saques entero, no una
+muestra.
 
-## 3. Save the result to Word
+**Las letras que no se ven** (`INVISIBLES=`) se quitan **solo si el autor lo pide**, y como limpieza
+del texto: van en «pedido», con «buscar» escrito tal como sale en la lista. Si no lo ha pedido, no
+las toques y cuéntaselo en el informe.
 
-Write the full corrected text to `[original_name]-corregido.md` using the Write tool.
+## 3. Escribe la propuesta de cambios
 
-Then convert to Word and record the invocation — one block (estimate
-`_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
+**No escribas el texto corregido.** Escribe la lista de cambios, con Write y en la ruta que dice
+`PROPUESTA` (o `PROPUESTA_01`, `PROPUESTA_02`…, una por tramo). El formato exacto sale en el bloque
+del paso 1, bajo «CÓMO SE ESCRIBE LA PROPUESTA». Un tramo sin cambios también lleva su fichero, con
+`[]`: si falta uno, no se aplica nada.
+
+- **Un cambio, un sitio.** Tres comas en un párrafo son tres elementos: así el autor puede aceptar
+  dos y rechazar una.
+- **«buscar» se copia del texto, letra por letra**, y tiene que salir una sola vez en su párrafo.
+  Pon las palabras justas para que sea única: si metes la frase entera para cambiar una tilde, el
+  autor ya no ve qué has cambiado.
+- **«motivo», en pocas palabras y en español.** «tipo» es la categoría con la que luego se cuenta
+  («raya», «tilde», «concordancia»): para lo mismo, usa siempre la misma palabra.
+- Lo que dependa de una decisión del autor **no va en la propuesta**: va en «Te toca a ti».
+
+## 4. Aplicar — un bloque
+
+El script comprueba cada cambio, los escribe en una copia de su Word como **cambios marcados** y
+verifica el resultado: si se rechazan todos los de esta corrección, tiene que volver el texto de
+antes. El formato del autor, sus notas y los cambios marcados de otras personas se quedan como
+estaban. Antes de pasarlo, calcula `_AWOS_TOK_IN` ≈ palabras que has leído × 1,33 y
+`_AWOS_TOK_OUT` ≈ palabras de la propuesta × 1,33.
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-ARCHIVO_BASE=$(basename "${FOLDER%.*}")
-DEST=$(dirname "$FOLDER")
-OUT_MD="$DEST/${ARCHIVO_BASE}-corregido.md"
-OUT_DOCX="$DEST/${ARCHIVO_BASE}-corregido.docx"
-
-# Convert to Word: Times New Roman 12, 1.5, justified, first-line indent
-# In the copyeditor, scene breaks are *** (not ---)
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" ""
-[ $? -eq 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
-# HumanInk log
-bash "$ROOT/scripts/hi-log.sh" awos-corrector "Copyeditor & Proofreader (09)" "$DEST" "$MODE" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+ARCHIVO="$FOLDER"
+DEST=$(dirname "$ARCHIVO")
+python3 "$ROOT/scripts/hi-correccion.py" corregir "$ARCHIVO"
+CORREGIDO=$?
+echo "CORREGIDO=$CORREGIDO"
+# HumanInk log: solo cuando la corrección ha terminado, no en cada intento
+if [ "$CORREGIDO" -eq 0 ]; then
+  bash "$ROOT/scripts/hi-log.sh" awos-corrector "Copyeditor & Proofreader (09)" "$DEST" "$MODE" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+fi
 ```
 
-## 4. Author Action Report
+- **`CORREGIDO=0`**: el Word está en `WORD=`, comprobado (`VERIFICADO=0`). Pasa al informe. No
+  repitas el bloque: saldría otro Word igual. Si sale `SIN_CAMBIOS=1`, no hay Word nuevo: di que
+  el texto está limpio y no te inventes cambios.
+- **`RECHAZADOS=N`**: todavía no hay ningún Word. Cada ✗ dice qué cambio es y por qué no vale (casi
+  siempre, un «buscar» que no es exacto, que sale dos veces o que pisa otro cambio). Arréglalos en
+  la propuesta y repite el bloque, **dos veces como mucho**. Si todavía queda alguno, añade
+  `--sin-los-malos` al final de la línea de `corregir`: entra lo demás, y lo que se ha quedado
+  fuera va en «Te toca a ti» con su motivo.
+- **`VERIFICADO=1`**: el Word **no vale** y el script ya lo ha apartado. El original sigue intacto.
+  Dilo así, cuenta qué ha fallado en palabras llanas y no lo entregues.
+- **`CORREGIDO=2`**: di lo que dice. Si falta una propuesta o no es un JSON válido, arréglala y
+  repite. Si el documento ha cambiado desde que lo leíste (el autor lo ha guardado en Word), los
+  números de párrafo ya no valen: vuelve al paso 1 y avísale.
 
-The closing honestly separates what the Copyeditor resolved from what ONLY the author can decide. No "all done" if decisions remain pending.
+## 5. Informe para el autor
+
+Separa con honestidad lo que ya está corregido de lo que **solo el autor puede decidir**. Nada de
+«todo listo» si queda algo pendiente. Las cifras salen del bloque del paso 4 (`APLICADOS`,
+`POR_PASADA`, `POR_TIPO`): **no las calcules tú**. No pongas la línea que no tenga nada que decir.
 
 ```
-✏️ **Correction completed**
-Word file: [original-name]-corregido.docx
-Original preserved: .awos-snapshots/[timestamp]-[name]
-Words: ~XX,XXX · Format: Times New Roman 12 · 1.5 · justified
+✏️ **Corrección terminada**
+Word con los cambios marcados: [WORD]
+Corregido: [ALCANCE] · [PALABRAS] palabras · [APLICADOS] cambios
+Comprobado: si rechazas todos los cambios de esta corrección, vuelve tu texto de antes.
+Tu original, intacto: [ARCHIVO] · copia en .awos-snapshots/
 
-**Fixed by the Copyeditor** (needs no attention from you):
-- [Category × count: e.g. "Accents and agreement × 14"]
-- [...]
+**Cambios marcados** (tú decides cuáles se quedan):
+- Línea × [N] · Estilo × [N] · Ortotipografía × [N] · [la etiqueta de lo que pidió] × [N]
+- Lo que más se repite: [POR_TIPO, p. ej. «raya × 41, tilde × 14»]
 
-**Left to you** (with exact location — author decisions, not copyeditor decisions):
-- [approximate paragraph/sentence] — [what decision it requires and why I did not make it myself]
-- [...]
-(If nothing remains: "Nothing pending — the text is ready for the next phase.")
+**Cómo revisarlos en Word:** pestaña Revisar. Cada pasada lleva su nombre ([REVISORES, con comas]). En
+«Mostrar marcas → Personas» dejas a la vista una sola y con «Aceptar → Aceptar todos los cambios
+mostrados» la aceptas entera. También puedes ir uno a uno.
+
+**Te toca a ti** (decisiones tuyas, con su sitio exacto):
+- [capítulo y frase] — [qué hay que decidir y por qué no lo he decidido yo]
+(Si no queda nada: «Nada pendiente, aparte de revisar los cambios marcados.»)
 ```
+
+En «Te toca a ti» entran también: los cambios que se han quedado fuera y por qué; las notas al pie,
+si sale su `AVISO` (no se corrigen); los párrafos de `NO_SE_TOCAN` en los que hayas visto una
+errata; las letras que no se ven, si no pidió quitarlas; y el criterio que le hayas respetado aunque
+no sea el de la RAE.
+
+Si el original es un `.md` o un `.txt`, dile que el Word se ha montado a partir de su texto y que su
+fichero no ha cambiado: los cambios que acepte están en el Word.
+
+Si después te pide deshacer la corrección, no hay nada que deshacer: su original no se ha tocado. Le
+basta con no usar el Word nuevo.
 
 ---
 
 ## HumanInk Log
 
-The invocation is recorded by the `hi-log.sh` line in the convert block of §3 — no separate step.
+The invocation is recorded by the `hi-log.sh` line at the end of the §4 block — no separate step.

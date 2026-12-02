@@ -58,6 +58,28 @@ def _proyecto_activo():
 # Una ruta tiene que empezar por «/» o «~/» al principio o tras un espacio: «3/4» no es una ruta.
 EXT = r'\.(?:docx|md|txt|pdf|odt|rtf)'
 
+# Opciones que no llevan valor: una ruta detrás de ellas es la del libro, no su valor
+# («/humanink:reader --conservar /x/Novela.docx» no leía nada; equipo rojo, 28-nov-2026).
+# Entran también las que llevan un valor que nunca es una ruta y puede faltar (--calendar [N],
+# --amazon "género"). Toda opción nueva sin valor va aquí: test_hi_args.py lo coteja con los
+# argument-hint de las skills.
+BOOLEANOS = {
+    "informe", "report", "citations", "all", "verify", "sync", "log", "estado", "review", "outline",
+    "serie", "init", "certificate", "official", "status", "score", "mine", "from-manuscript", "wrap",
+    "ai", "confirmo", "bible-delta", "trends", "tracked", "taglines", "studio", "simular", "reset",
+    "pdf", "network", "mindset", "optimize", "learn", "humanize", "version", "publishers",
+    "conservar", "guardar", "integrado",
+    "rehacer", "cambios", "blurb", "amazon", "strategy", "query", "briefing", "listing", "bible",
+    "analysis", "analyze", "concepts", "ebook", "epub", "calendar", "content", "run",
+}
+
+
+def _tras_opcion(prefijo):
+    """¿Lo que viene a continuación de `prefijo` es el valor de una opción? Solo si la opción lleva valor."""
+    m = re.search(r'--([\w-]+)\s*$', prefijo)
+    return bool(m) and m.group(1).lower() not in BOOLEANOS
+
+
 def _ruta_escrita(texto):
     # La PRIMERA ruta del texto, venga entre comillas o no: es la del manuscrito o el proyecto. Una
     # ruta que va detrás de un flag («--style "/x/estilo.docx"») es el valor de ese flag, no el
@@ -70,12 +92,12 @@ def _ruta_escrita(texto):
     # Y las tipográficas “…” y ‘…’, que el Mac pone solo al escribir (UAT, 3-oct-2026).
     for q in re.finditer(r"""(?:^|\s)(?:"((?:~|/)[^"\n]*)"|'((?:~|/)[^'\n]*)'|“((?:~|/)[^”\n]*)”|‘((?:~|/)[^’\n]*)’)""", texto):
         g = next(i for i in range(1, 5) if q.group(i) is not None)
-        if not re.search(r'--[\w-]+\s*$', texto[:q.start(g) - 1]):
+        if not _tras_opcion(texto[:q.start(g) - 1]):
             cands.append((q.start(g), q.group(g).strip()))
     # El resto de la línea se mira SIN consumirlo (lookahead): si este « es el valor de una opción y se
     # salta, la ruta del libro que viene detrás entre « » tiene que seguir a la vista (equipo rojo, 3-oct).
     for q in re.finditer(r'(?:^|\s)«(?=((?:~|/)[^\n]*))', texto):
-        if re.search(r'--[\w-]+\s*$', texto[:q.start(1) - 1]):
+        if _tras_opcion(texto[:q.start(1) - 1]):
             continue
         cierres = [m.start() for m in re.finditer(r'»(?=[\s,;:.)]|$)', q.group(1))] or \
                   [m.start() for m in re.finditer('»', q.group(1))]
@@ -89,7 +111,7 @@ def _ruta_escrita(texto):
         cands.append((q.start(1), vivas[-1] if vivas else (parejas[0] if parejas else rutas[0])))
         break
     for ini in re.finditer(r'(?:^|\s)((?:~/|/)\S)', texto):
-        if re.search(r'--[\w-]+\s*$', texto[:ini.start(1)]):
+        if _tras_opcion(texto[:ini.start(1)]):
             continue
         resto = texto[ini.start(1):]
         palabras = resto.split(" ")
@@ -142,7 +164,7 @@ flags = " ".join(re.findall(r'--\w[\w-]*', raw))
 
 # --- chapter: leftover after stripping flags, paths and quoted spans ----
 chapter = raw
-chapter = re.sub(r'--(?:genre|genero|género)\s+(?:' + QUITAR_VALOR + r'|\S+)', " ", chapter, flags=re.I)  # el género, con su valor
+chapter = re.sub(r'--(?:genre|genero|género|tipo|ensayo|clase)\s+(?:' + QUITAR_VALOR + r'|\S+)', " ", chapter, flags=re.I)  # el género y el tipo de obra (hi-obra.py), con su valor
 chapter = re.sub(r'--\w[\w-]*(\s+' + QUITAR_VALOR + r')?', " ", chapter)  # flags + their quoted value
 if ruta:
     chapter = chapter.replace(ruta, " ")                        # la ruta, entera, con sus espacios
@@ -152,9 +174,28 @@ chapter = re.sub(r'(?:^|(?<=\s))~?/[^\s"]+', " ", chapter)      # rutas sueltas 
 chapter = re.sub(r'"[^"]*"|“[^”]*”', " ", chapter)       # any remaining quotes
 chapter = re.sub(r'\s+', " ", chapter).strip()
 
+# --modo-suelto (1-dic-2026): lo pide el escritor fantasma, que se puede invocar «rewrite 7 <ruta>», sin
+# guiones. Se cargaban las instrucciones de reescribir y aquí quedaba MODE=nuevo con «rewrite 7» de capítulo.
+# Solo cuenta la primera palabra que sobra, y las demás skills no lo piden.
+SUELTOS = {"new": "nuevo", "nuevo": "nuevo", "rewrite": "reescribir", "reescribir": "reescribir",
+           "section": "seccion", "seccion": "seccion", "sección": "seccion",
+           "insert": "insertar", "insertar": "insertar"}
+if "--modo-suelto" in sys.argv[2:] and chapter:
+    cabeza, _, resto = chapter.partition(" ")
+    pedido = SUELTOS.get(cabeza.lower())
+    if pedido and mode in ("nuevo", pedido):
+        mode, chapter = pedido, resto.strip()
+
 for k, v in (("MODE", mode), ("FOLDER", folder), ("CHAPTER", chapter),
              ("GOAL", goal), ("GENRE", genre), ("FLAGS", flags), ("BASE", base)):
     print(f"{k}={shlex.quote(v)}")
+
+# --conservar (28-nov-2026): el informe integrado lanza los cinco informes con esta opción, que viaja
+# en sus argumentos (y en /tmp/humanink/args) a TODOS sus bloques: así cada uno deja su .md junto al
+# Word para montar el conjunto, aunque un bloque olvide la variable. Solo se emite si está: nunca
+# apaga un HI_CONSERVAR_MD=1 que venga de fuera.
+if re.search(r'(?:^|\s)--conservar(?=\s|$)', raw, flags=re.I):
+    print("HI_CONSERVAR_MD=1")
 
 
 # --- AWAP local (1-oct-2026) ---------------------------------------------

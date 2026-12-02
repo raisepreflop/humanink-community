@@ -16,6 +16,7 @@ Así que esto no reimplementa nada. Reordena `sys.argv` y llama al `main()` que 
     ooxml comparar   <nuevo> <anterior> --json   |   --serie <carpeta> --json
     ooxml decisiones <anterior> <siguiente> --json
     ooxml crear <entrada.md> <salida.docx> [--titulo T]
+    ooxml montar <bloques.json> <salida.docx>     un .docx a partir de bloques ya hechos, sin interpretar Markdown
     ooxml procedencia <fichero.docx|.md|.txt|.png> --json
     ooxml wrap --front <portada> --content <contraportada.json> --pages N [--paper cream] [--trim 6x9] [--dpi 600] --out <carpeta>
     ooxml inventario <docx>
@@ -52,6 +53,9 @@ SUB = {
     # Lo que el autor decidió en Word, leído del documento que guardó (M-21): aceptado, retocado
     # o rechazado, y qué notas se pueden cerrar con prueba.
     "vuelta": ("vuelta", "ooxml vuelta"),
+    # El guion del escritor (Word) como dato: capítulos, escenas y la ficha de cada una, para tenerla
+    # al lado del texto mientras el autor escribe y para revisar la escena contra ella (9-oct-2026).
+    "guion": ("guion", "ooxml guion"),
 }
 
 VERSION = "1.0.0"
@@ -111,6 +115,11 @@ def main(argv=None):
             return 1
         print(json.dumps(docxtc.inventario(resto[0]), ensure_ascii=False, indent=2))
         return 0
+    if sub == "montar":
+        # Un .docx a partir de bloques ya hechos (las escenas cerradas de la novela). Vive en crear.py,
+        # que ya tiene el formato de la casa; tiene su propio argparse.
+        import crear
+        return crear.main_montar(resto)
     if sub not in SUB:
         print(f"subcomando desconocido: {sub}\n", file=sys.stderr)
         print(__doc__.strip(), file=sys.stderr)

@@ -45,6 +45,7 @@ Uso:
 """
 import argparse
 import copy
+import difflib
 import json
 import re
 import shutil
@@ -162,24 +163,77 @@ def _partir_run(entrada, desplazamiento):
 
 # ─────────────────────── operaciones ───────────────────────
 
-def op_reemplazar(p, buscar, reemplazar, autor, marcado, contador):
-    """Sustituye `buscar` por `reemplazar` dentro del párrafo, preservando el formato.
+# Dentro del tramo que se reemplaza, SOLO LO QUE CAMBIA (César, 4-oct-2026: «cuando hay tres acentos
+# mal en un párrafo de cinco líneas, reescribe todo el párrafo; así es complicado seguir qué ha hecho»).
+# El lote trae un tramo por párrafo —de la primera palabra que cambia a la última—, y se tachaba entero
+# y se volvía a escribir entero: tres acentos eran cinco líneas en rojo. Ahora se compara palabra a
+# palabra y se marca cada cambio en su sitio; lo que no cambia ni se toca, y conserva su formato (antes
+# una cursiva en medio del tramo se perdía, también al rechazar).
+_ISLA = 2   # palabras iguales entre dos cambios que no merecen quedarse sin marcar: «cuatro se disponían»
+#             → «cuatro, se repartían» se lee mejor como un cambio que como dos con un «se» en medio.
+#             Una frase reescrita queda así como un bloque, y no como confeti de palabras sueltas.
 
-    Localiza el tramo sobre el texto vivo (que puede cruzar varios runs), parte los runs por
-    los bordes exactos y reconstruye: [antes] [del: viejo] [ins: nuevo] [después].
+
+def _cambios_por_palabra(viejo, nuevo):
+    """[(c1, c2, texto)] sobre los caracteres de `viejo`: qué tramo se quita y qué se pone en su sitio.
+
+    Con las palabras partidas por UN espacio, como las parte `lote.py`: así aceptar todo devuelve
+    `nuevo` carácter a carácter, dobles espacios incluidos.
+    """
+    if viejo == nuevo:
+        return []
+    a, b = viejo.split(" "), nuevo.split(" ")
+    desde = [0]
+    for t in a:
+        desde.append(desde[-1] + len(t) + 1)          # dónde empieza cada palabra de `viejo`
+    ops = [list(o) for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()]
+    # Las islas pequeñas entre dos cambios se funden con ellos.
+    fundidos = []
+    for k, o in enumerate(ops):
+        isla = (o[0] == "equal" and 0 < k < len(ops) - 1
+                and sum(1 for t in a[o[1]:o[2]] if t) <= _ISLA)
+        if fundidos and fundidos[-1][0] != "equal" and (o[0] != "equal" or isla):
+            fundidos[-1][2], fundidos[-1][4] = o[2], o[4]
+        else:
+            fundidos.append(o)
+    cambios = []
+    for tag, i1, i2, j1, j2 in fundidos:
+        if tag == "equal":
+            continue
+        texto = " ".join(b[j1:j2])
+        if i1 == i2:                                  # solo entra texto: con su espacio, delante o detrás
+            if j1 == j2:
+                continue
+            if i1 < len(a):
+                cambios.append((desde[i1], desde[i1], texto + " "))
+            else:
+                cambios.append((len(viejo), len(viejo), " " + texto))
+            continue
+        c1, c2 = desde[i1], desde[i2] - 1             # de la primera palabra al final de la última
+        if j1 == j2:                                  # solo sale texto: se lleva un espacio consigo
+            if i2 < len(a):
+                c2 += 1
+            elif i1 > 0:
+                c1 -= 1
+        cambios.append((c1, c2, texto))
+    return cambios
+
+
+def _sustituir(p, i, j, nuevo, autor, marcado, contador):
+    """Quita los caracteres [i, j) del texto vivo del párrafo y pone `nuevo` en su sitio.
+
+    Parte los runs por los bordes exactos y reconstruye: [antes] [del: viejo] [ins: nuevo] [después].
+    Lo tachado conserva el formato de cada run del que sale; lo nuevo toma el del primero.
     """
     vivos = _runs_vivos(p)
-    if not vivos:
-        raise ErrorDeAnclaje("párrafo sin texto vivo")
-    completo = "".join(x[1] for x in vivos)
-    i = completo.find(buscar)
-    if i < 0:
-        raise ErrorDeAnclaje(f"no encuentro {buscar!r} en el párrafo")
-    if completo.find(buscar, i + 1) >= 0:
-        raise ErrorDeAnclaje(f"{buscar!r} aparece más de una vez: amplía el fragmento")
-    j = i + len(buscar)
-
-    afectados = [x for x in vivos if x[3] > i and x[2] < j]
+    if i == j:
+        # Una inserción pura: en el run que acaba ahí (hereda su formato), o en el primero si es al principio.
+        dentro = [x for x in vivos if x[2] < i <= x[3]] or [x for x in vivos if x[2] <= i < x[3]]
+        if not dentro:
+            raise ErrorDeAnclaje("no hay dónde insertar dentro del párrafo")
+        afectados = [dentro[0]]
+    else:
+        afectados = [x for x in vivos if x[3] > i and x[2] < j]
     primero, ultimo = afectados[0], afectados[-1]
     ancla = primero[0]
     padre = ancla.getparent()
@@ -192,16 +246,17 @@ def op_reemplazar(p, buscar, reemplazar, autor, marcado, contador):
     if izq is not None:
         nuevos.append(izq)
     if marcado:
-        if buscar:
+        if j > i:
             d = _marca("del", autor, contador)
-            d.append(_clonar_run(primero[0], buscar, borrado=True))
+            for x in afectados:
+                d.append(_clonar_run(x[0], x[1][max(i, x[2]) - x[2]:min(j, x[3]) - x[2]], borrado=True))
             nuevos.append(d)
-        if reemplazar:
+        if nuevo:
             ins = _marca("ins", autor, contador)
-            ins.append(_clonar_run(primero[0], reemplazar))
+            ins.append(_clonar_run(primero[0], nuevo))
             nuevos.append(ins)
-    elif reemplazar:
-        nuevos.append(_clonar_run(primero[0], reemplazar))
+    elif nuevo:
+        nuevos.append(_clonar_run(primero[0], nuevo))
     if der is not None:
         nuevos.append(der)
 
@@ -209,6 +264,26 @@ def op_reemplazar(p, buscar, reemplazar, autor, marcado, contador):
         x[0].getparent().remove(x[0])
     for k, e in enumerate(nuevos):            # dentro los nuevos, en su sitio
         padre.insert(posicion + k, e)
+
+
+def op_reemplazar(p, buscar, reemplazar, autor, marcado, contador):
+    """Sustituye `buscar` por `reemplazar` dentro del párrafo, preservando el formato.
+
+    Localiza el tramo sobre el texto vivo (que puede cruzar varios runs) y, dentro de él, marca solo
+    lo que cambia, palabra a palabra (ver `_cambios_por_palabra`).
+    """
+    vivos = _runs_vivos(p)
+    if not vivos:
+        raise ErrorDeAnclaje("párrafo sin texto vivo")
+    completo = "".join(x[1] for x in vivos)
+    i = completo.find(buscar)
+    if i < 0:
+        raise ErrorDeAnclaje(f"no encuentro {buscar!r} en el párrafo")
+    if completo.find(buscar, i + 1) >= 0:
+        raise ErrorDeAnclaje(f"{buscar!r} aparece más de una vez: amplía el fragmento")
+    # De atrás hacia delante: un cambio no mueve el sitio de los que quedan a su izquierda.
+    for c1, c2, texto in reversed(_cambios_por_palabra(buscar, reemplazar or "")):
+        _sustituir(p, i + c1, i + c2, texto, autor, marcado, contador)
     return 1
 
 
@@ -283,6 +358,184 @@ def op_borrar_parrafo(p, autor, marcado, contador):
         rpr = etree.SubElement(ppr, w("rPr"))
     rpr.append(_marca("del", autor, contador))
     return 1
+
+
+# ─────────────────────── viñetas de guion ───────────────────────
+# «Las rayas de diálogo las coloca, pero no borra guiones» (César, 4-oct-2026). El guion con que
+# muchos autores abren sus diálogos NO es texto: al escribir «- Hola» Word lo convierte en una lista
+# con viñeta de guion. El modelo ve «Hola», propone «—Hola», y el resultado era «- —Hola»: la raya
+# puesta y el guion donde estaba, porque es formato del párrafo y nadie lo tocaba.
+#
+# Cuando un reemplazo deja con raya de diálogo un párrafo que lleva viñeta de guion, el párrafo deja
+# de ser lista y toma el formato de la prosa del documento (el que más se repite en su texto corrido).
+# Va MARCADO (<w:pPrChange>): Word lo enseña como cambio de formato, y rechazarlo todo devuelve la
+# lista. Una lista de verdad —la que no recibe una raya— no se toca.
+
+GUIONES_DE_LISTA = set("-–—‐‑‒―−\uf02d")
+RAYAS = ("—", "―")
+
+# El orden de los hijos de <w:pPr> lo fija el esquema; un pPr desordenado es un documento que Word repara.
+_ORDEN_PPR = ("pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr",
+              "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap",
+              "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd",
+              "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc",
+              "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle",
+              "rPr", "sectPr")
+# Lo que hace que un párrafo «se vea» como el de al lado: eso se toma del vecino.
+_DEL_VECINO = ("pStyle", "widowControl", "spacing", "ind", "contextualSpacing", "mirrorIndents", "jc", "textAlignment")
+
+
+def _val(e):
+    return e.get(w("val")) if e is not None else None
+
+
+class Listas:
+    """Qué numeración lleva cada párrafo: la suya (<w:numPr>) o la de su estilo."""
+
+    def __init__(self, entrada):
+        self.niveles = {}   # numId → {ilvl: (formato, texto de la viñeta)}
+        self.estilos = {}   # styleId → {"num": (numId, ilvl) | None, "base": styleId | None}
+        try:
+            with zipfile.ZipFile(entrada) as z:
+                nombres = set(z.namelist())
+                num = etree.fromstring(z.read("word/numbering.xml")) if "word/numbering.xml" in nombres else None
+                est = etree.fromstring(z.read("word/styles.xml")) if "word/styles.xml" in nombres else None
+        except (zipfile.BadZipFile, etree.XMLSyntaxError, KeyError):
+            num = est = None
+        if num is not None:
+            abstractos = {}
+            for a in num.findall(w("abstractNum")):
+                abstractos[a.get(w("abstractNumId"))] = {
+                    lvl.get(w("ilvl")): (_val(lvl.find(w("numFmt"))), _val(lvl.find(w("lvlText"))) or "")
+                    for lvl in a.findall(w("lvl"))}
+            for n in num.findall(w("num")):
+                niveles = dict(abstractos.get(_val(n.find(w("abstractNumId"))), {}))
+                for o in n.findall(w("lvlOverride")):
+                    lvl = o.find(w("lvl"))
+                    if lvl is not None:
+                        niveles[o.get(w("ilvl"))] = (_val(lvl.find(w("numFmt"))), _val(lvl.find(w("lvlText"))) or "")
+                self.niveles[n.get(w("numId"))] = niveles
+        if est is not None:
+            for st in est.findall(w("style")):
+                numPr = st.find(f"{w('pPr')}/{w('numPr')}")
+                self.estilos[st.get(w("styleId"))] = {
+                    "num": (_val(numPr.find(w("numId"))), _val(numPr.find(w("ilvl")))) if numPr is not None else None,
+                    "base": _val(st.find(w("basedOn")))}
+
+    def _del_estilo(self, estilo):
+        for _ in range(12):                      # la cadena de «basado en», sin dar vueltas
+            e = self.estilos.get(estilo)
+            if not e:
+                return None
+            if e["num"] and e["num"][0]:
+                return e["num"]
+            estilo = e["base"]
+        return None
+
+    def de(self, p):
+        """(numId, ilvl) del párrafo, o None si no es un elemento de lista."""
+        pPr = p.find(w("pPr"))
+        if pPr is None:
+            return None
+        numPr = pPr.find(w("numPr"))
+        if numPr is not None:
+            numId, ilvl = _val(numPr.find(w("numId"))), _val(numPr.find(w("ilvl")))
+        else:
+            suyo = self._del_estilo(_val(pPr.find(w("pStyle"))))
+            numId, ilvl = suyo if suyo else (None, None)
+        return (numId, ilvl or "0") if numId and numId != "0" else None
+
+    def guion(self, p):
+        """La viñeta del párrafo si es un guion; None si no es lista o su viñeta es otra cosa."""
+        n = self.de(p)
+        if not n:
+            return None
+        formato, texto = self.niveles.get(n[0], {}).get(n[1], (None, ""))
+        return texto if formato == "bullet" and texto.strip() and set(texto.strip()) <= GUIONES_DE_LISTA else None
+
+    def estilo_de_lista(self, estilo):
+        return bool(estilo) and self._del_estilo(estilo) is not None
+
+
+def _empieza_con_raya(texto):
+    return str(texto or "").lstrip().startswith(RAYAS)
+
+
+_MINIMO_DE_PROSA = 8      # palabras: por debajo, un párrafo puede ser un separador, un pie o un rótulo
+
+
+def _prosa_del_documento(parrafos_xml, listas):
+    """El párrafo de prosa «tipo» del documento: el formato que más se repite en su texto corrido.
+
+    Antes se tomaba el párrafo «normal» más cercano, y el más cercano a un diálogo que cierra una
+    escena es el separador: «* * *», centrado. La réplica copiaba el centrado, y como se va de atrás
+    hacia delante, la anterior copiaba a la última: dos de tres diálogos centrados (equipo rojo, 4-oct).
+    Lo mismo con un pie de foto o un «CAPÍTULO 3» en negrita sin estilo de título. El cuerpo del
+    libro no es el vecino: es lo que más hay. Texto corrido = sin lista, sin nivel de título, fuera
+    de tablas, sin campos, de ocho palabras o más y sin centrar.
+    """
+    cuenta, ejemplo = {}, {}
+    for q in parrafos_xml:
+        if listas.de(q) is not None or _nivel_de(q) is not None or _en_tabla(q) or _con_campo(q):
+            continue
+        if len(_texto_vivo(q).split()) < _MINIMO_DE_PROSA:
+            continue
+        pPr = q.find(w("pPr"))
+        suyos = {h.tag: h for h in pPr} if pPr is not None else {}
+        if _val(suyos.get(w("jc"))) in ("center", "right", "end"):
+            continue
+        clave = tuple(etree.tostring(suyos[w(n)]) if w(n) in suyos else b"" for n in _DEL_VECINO)
+        cuenta[clave] = cuenta.get(clave, 0) + 1
+        ejemplo.setdefault(clave, q)
+    return ejemplo[max(cuenta, key=cuenta.get)] if cuenta else None
+
+
+def op_quitar_vineta(p, modelo, listas, autor, marcado, contador):
+    """El párrafo deja de ser un elemento de lista y toma el formato de `modelo` (un párrafo normal).
+
+    Sin modelo se queda con lo suyo menos la lista: sin numeración, sin su sangría y sin su estilo si
+    era un estilo de lista. Devuelve False si no se toca (ya tiene un cambio de formato pendiente).
+    """
+    viejo = p.find(w("pPr"))
+    if viejo is None or viejo.find(w("pPrChange")) is not None:
+        return False
+    suyos = {h.tag: h for h in viejo}
+    pPr_modelo = modelo.find(w("pPr")) if modelo is not None else None
+    del_modelo = {h.tag: h for h in pPr_modelo} if pPr_modelo is not None else {}
+    nuevo = etree.Element(w("pPr"))
+    conocidos = {w(n) for n in _ORDEN_PPR} | {w("pPrChange")}
+    for nombre in _ORDEN_PPR:
+        tag = w(nombre)
+        if nombre == "numPr":
+            continue
+        if nombre == "rPr":                       # lo que no se conoce no se pierde: va delante de rPr
+            for h in viejo:
+                if h.tag not in conocidos:
+                    nuevo.append(copy.deepcopy(h))
+        if nombre in _DEL_VECINO and modelo is not None:
+            fuente = del_modelo.get(tag)
+        elif nombre == "ind" or (nombre == "pStyle" and listas.estilo_de_lista(_val(suyos.get(tag)))):
+            fuente = None                         # la sangría de la lista y su estilo se van con ella
+        else:
+            fuente = suyos.get(tag)
+        if fuente is not None:
+            nuevo.append(copy.deepcopy(fuente))
+    # Si el estilo que queda numera por su cuenta, se dice «sin numeración» en el propio párrafo.
+    if listas.estilo_de_lista(_val(nuevo.find(w("pStyle")))):
+        sin = etree.Element(w("numPr"))
+        etree.SubElement(sin, w("ilvl")).set(w("val"), "0")
+        etree.SubElement(sin, w("numId")).set(w("val"), "0")
+        despues_de = [h for h in nuevo if h.tag in tuple(w(n) for n in _ORDEN_PPR[:_ORDEN_PPR.index("numPr")])]
+        nuevo.insert(len(despues_de), sin)
+    if marcado:
+        cambio = _marca("pPrChange", autor, contador)
+        antes = etree.SubElement(cambio, w("pPr"))
+        for h in viejo:
+            if h.tag not in (w("rPr"), w("sectPr"), w("pPrChange")):
+                antes.append(copy.deepcopy(h))
+        nuevo.append(cambio)
+    p.replace(viejo, nuevo)
+    return True
 
 
 # ─────────────────────── anclaje ───────────────────────
@@ -386,7 +639,7 @@ def huella_de(parrafos_xml, indice, minimo=30, maximo=200):
 
 def _siguiente_id(raiz):
     usados = [int(e.get(w("id")) or 0) for e in raiz.iter()
-              if e.tag in (w("ins"), w("del")) and (e.get(w("id")) or "").isdigit()]
+              if e.tag in (w("ins"), w("del"), w("pPrChange"), w("rPrChange")) and (e.get(w("id")) or "").isdigit()]
     n = max(usados) + 1 if usados else 1
 
     def contador():
@@ -405,6 +658,8 @@ def aplicar(entrada, salida, lote, marcado=False, autor_defecto="HumanInk", dry_
     contador = _siguiente_id(raiz)
 
     informe = {"aplicadas": 0, "fallidas": 0, "detalle": []}
+    listas = None             # la numeración del documento: solo se lee si hace falta
+    prosa = []                # [el párrafo de prosa «tipo»], calculado una vez y antes de quitar ninguna viñeta
 
     # De atrás hacia delante: así una inserción no desplaza los índices de las siguientes.
     # Y sobre un mismo párrafo, PRIMERO lo que se inserta detrás de él y después lo que lo retoca o
@@ -423,7 +678,17 @@ def aplicar(entrada, salida, lote, marcado=False, autor_defecto="HumanInk", dry_
                 linea["aviso"] = f"ancla desplazada {desvio:+d} párrafos"
 
             if op == "reemplazar":
+                con_raya = _empieza_con_raya(_texto_vivo(p))
                 op_reemplazar(p, iv["buscar"], iv.get("reemplazar", ""), autor, marcado, contador)
+                # La raya de diálogo que entra se lleva el guion de lista (ver «viñetas de guion»).
+                if not con_raya and _empieza_con_raya(_texto_vivo(p)):
+                    listas = listas or Listas(entrada)
+                    if listas.guion(p):
+                        if not prosa:
+                            prosa.append(_prosa_del_documento(parrafos_xml, listas))
+                        if op_quitar_vineta(p, prosa[0], listas, autor, marcado, contador):
+                            linea["vineta_quitada"] = True
+                            informe["vinetas_quitadas"] = informe.get("vinetas_quitadas", 0) + 1
             elif op == "insertar_despues":
                 textos = iv["texto"] if isinstance(iv["texto"], list) else [iv["texto"]]
                 # `autores`: un revisor por párrafo. Solo vale si hay uno para cada uno; si no, el de la intervención.
@@ -530,7 +795,30 @@ def _nivel_de(p):
     return int(m.group(1)) - 1 if m else None
 
 
-def listar(entrada, desde, hasta, ancho=90, como_json=False):
+def _encendido(rpr, etiqueta):
+    """¿Lleva el tramo esa propiedad (negrita, cursiva) puesta de verdad? `<w:i w:val="0"/>` es apagarla."""
+    e = rpr.find(w(etiqueta)) if rpr is not None else None
+    return e is not None and (e.get(w("val")) or "true").lower() not in ("0", "false", "off")
+
+
+def tramos_vivos(p):
+    """El texto visible del párrafo en tramos `[texto, marcas]`, con «i» de cursiva y «b» de negrita.
+
+    Para quien tiene que volver a escribir ese texto en otro documento sin perder las cursivas (cerrar
+    una escena y montar la novela, 10-oct-2026). Los tramos seguidos con las mismas marcas se juntan.
+    """
+    fuera = []
+    for r, texto, _ini, _fin in _runs_vivos(p):
+        rpr = r.find(w("rPr"))
+        marcas = ("b" if _encendido(rpr, "b") else "") + ("i" if _encendido(rpr, "i") else "")
+        if fuera and fuera[-1][1] == marcas:
+            fuera[-1][0] += texto
+        else:
+            fuera.append([texto, marcas])
+    return fuera
+
+
+def listar(entrada, desde, hasta, ancho=90, como_json=False, con_tramos=False):
     ps = parrafos_de(entrada)
     hasta = min(hasta if hasta is not None else len(ps), len(ps))
     desde = max(desde, 0)
@@ -561,6 +849,8 @@ def listar(entrada, desde, hasta, ancho=90, como_json=False):
             # ya sabe cuál es un título: su estilo («Heading1», «Ttulo1»…) y su nivel de esquema.
             "estilo": _estilo_de(ps[i]),
             "nivel": _nivel_de(ps[i]),
+            # Solo si se piden: en un libro de cien mil palabras duplican el tamaño de la lista.
+            **({"tramos": tramos_vivos(ps[i])} if con_tramos else {}),
         })
     print(json.dumps({
         "fichero": entrada,
@@ -586,10 +876,11 @@ def main():
     ap.add_argument("--desde", type=int, default=0)
     ap.add_argument("--hasta", type=int)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--tramos", action="store_true", help="con --listar --json: el texto de cada párrafo en tramos con su cursiva y su negrita")
     a = ap.parse_args()
 
     if a.listar:
-        listar(a.entrada, a.desde, a.hasta, como_json=a.json)
+        listar(a.entrada, a.desde, a.hasta, como_json=a.json, con_tramos=a.tramos)
         return 0
 
     if not a.lote:

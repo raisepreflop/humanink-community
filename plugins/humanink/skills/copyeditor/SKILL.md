@@ -2,7 +2,7 @@
 name: copyeditor
 description: "Corrector — tres pasadas sobre tu manuscrito: corrección de línea, de estilo y ortotipográfica. Cada cambio llega marcado para que lo aceptes o lo rechaces uno a uno."
 allowed-tools: Bash, Read, Write
-argument-hint: "[ruta del .docx o .md a corregir]"
+argument-hint: "[ruta del .docx, .md o .txt a corregir y, si quieres, qué parte]"
 disable-model-invocation: true
 model: sonnet
 effort: medium
@@ -13,7 +13,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.3.6-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.0-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**

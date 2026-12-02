@@ -59,14 +59,18 @@ echo "=== STYLE ==="
 cat "$CARPETA/estilo.md" 2>/dev/null | head -60 || echo "(no style guide)"
 
 echo "=== MARKET ANALYSIS ==="
-ls "$CARPETA"/analisis-*.docx "$CARPETA"/analisis-*.md 2>/dev/null | head -3 || echo "(no analysis)"
+ANALISIS=$(find "$CARPETA" -maxdepth 1 \( -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' -o -name 'analisis-*.md' \) ! -name '.*' ! -name '~*' 2>/dev/null | python3 "$ROOT/scripts/hi-libre.py" vigentes | sort | head -3)
+echo "${ANALISIS:-(no analysis)}"
 
 echo "=== READER REPORT (latest) ==="
-ULTIMO_INFORME=$(ls "$CARPETA"/informe-lectura-*.docx 2>/dev/null | sort -V | tail -1 || \
-                 ls "$CARPETA"/informe-lectura-*.md   2>/dev/null | sort -V | tail -1)
+# hi-libre.py entiende que « (2)» va detrás del primero, cosa que un orden por nombre no hace.
+ULTIMO_INFORME=$(python3 "$ROOT/scripts/hi-libre.py" ultimo "$CARPETA" 'informe-lectura-*.docx')
+[ -n "$ULTIMO_INFORME" ] || ULTIMO_INFORME=$(python3 "$ROOT/scripts/hi-libre.py" ultimo "$CARPETA" 'informe-lectura-*.md')
 if [ -n "$ULTIMO_INFORME" ]; then
   echo "Report: $ULTIMO_INFORME"
-  python3 -X utf8 -c "
+  case "$ULTIMO_INFORME" in
+  *.md) head -c 3000 "$ULTIMO_INFORME" ;;
+  *) python3 -X utf8 -c "
 import zipfile, re, sys
 try:
     z = zipfile.ZipFile(sys.argv[1])
@@ -74,7 +78,8 @@ try:
     text = re.sub(r'<[^>]+>', ' ', xml)
     print(' '.join(text.split())[:3000])
 except: pass
-" "$ULTIMO_INFORME" 2>/dev/null || cat "$ULTIMO_INFORME" 2>/dev/null | head -100
+" "$ULTIMO_INFORME" 2>/dev/null ;;
+  esac
 else
   echo "(no reader report — run /humanink:reader first for better results)"
 fi
@@ -172,9 +177,10 @@ Save to Word:
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/query-letter.md" "$CARPETA/query-letter.docx" "Query Letter — $TITULO"
-[ $? -eq 0 ] && rm -f "$CARPETA/query-letter.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/query-letter.docx" ] && echo "✓ Query Letter: $CARPETA/query-letter.docx" || echo "✗ No se ha podido crear query-letter.docx: el texto sigue en el .md de la misma carpeta."
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/query-letter.md" "$CARPETA/query-letter.docx" "Query Letter — $TITULO"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$CARPETA/query-letter.md"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$CARPETA/query-letter.docx" ] && echo "✓ Query Letter: $CARPETA/query-letter.docx" || echo "✗ No se ha podido crear query-letter.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -401,9 +407,10 @@ Save to Word:
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/briefing-editorial.md" "$CARPETA/briefing-editorial.docx" "Editorial Briefing — $TITULO"
-[ $? -eq 0 ] && rm -f "$CARPETA/briefing-editorial.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/briefing-editorial.docx" ] && echo "✓ Editorial briefing: $CARPETA/briefing-editorial.docx" || echo "✗ No se ha podido crear briefing-editorial.docx: el texto sigue en el .md de la misma carpeta."
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/briefing-editorial.md" "$CARPETA/briefing-editorial.docx" "Editorial Briefing — $TITULO"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$CARPETA/briefing-editorial.md"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$CARPETA/briefing-editorial.docx" ] && echo "✓ Editorial briefing: $CARPETA/briefing-editorial.docx" || echo "✗ No se ha podido crear briefing-editorial.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -594,10 +601,11 @@ Save to Word:
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
 if $DO_FICHA; then
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/ficha-cinematografica.md" "$CARPETA/ficha-cinematografica.docx" "Film Listing — $TITULO"
-  [ $? -eq 0 ] && rm -f "$CARPETA/ficha-cinematografica.md"   # el .md solo se borra si el Word salió
-  [ -f "$CARPETA/ficha-cinematografica.docx" ] && echo "✓ Film listing: $CARPETA/ficha-cinematografica.docx" || echo "✗ No se ha podido crear ficha-cinematografica.docx: el texto sigue en el .md de la misma carpeta."
+  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/ficha-cinematografica.md" "$CARPETA/ficha-cinematografica.docx" "Film Listing — $TITULO"; HECHO=$?
+  [ "$HECHO" = 0 ] && rm -f "$CARPETA/ficha-cinematografica.md"   # el .md solo se borra si el Word salió
+  [ "$HECHO" = 0 ] && [ -f "$CARPETA/ficha-cinematografica.docx" ] && echo "✓ Film listing: $CARPETA/ficha-cinematografica.docx" || echo "✗ No se ha podido crear ficha-cinematografica.docx: el texto sigue en el .md de la misma carpeta."
 fi
 ```
 
@@ -654,7 +662,7 @@ ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; 
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 EXCEL_OUT="$CARPETA/seguimiento-editoriales.xlsx"
-# $TITULO is the project's real title (the Literary Agent reads it from biblia.md)
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
 
 # Both steps in ONE call: create the structure, then fill the rows. Nothing between them needs a
 # decision from the model, and every ```bash block costs a full turn at the whole context.

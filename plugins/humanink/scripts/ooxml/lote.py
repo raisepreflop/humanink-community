@@ -67,12 +67,18 @@ def _unico_en(parrafo, buscar, viejo, ini, fin):
 
     `op_reemplazar` lo exige y hace bien: si «muy despacio» está dos veces, cambiar la primera y
     dejar la segunda es peor que no cambiar nada. Devuelve None si ni el párrafo entero distingue.
+
+    «Una sola vez» como lo cuenta `op_reemplazar`: buscando otra vez desde el carácter siguiente, así
+    que cuentan también las apariciones que se pisan. `str.count` no las ve: para él «la casa de la»
+    está una vez en «la casa de la casa de la esquina», el motor la ve dos y rechazaba la orden, y con
+    una orden fallida se perdía la fase entera (equipo rojo, 13.ª vuelta, 8-nov-2026).
     """
     palabras = viejo.split(" ")
     i, f = ini, fin
     while True:
         cand = " ".join(palabras[i:len(palabras) - f])
-        if cand and parrafo.count(cand) == 1:
+        primera = parrafo.find(cand) if cand else -1
+        if primera >= 0 and parrafo.find(cand, primera + 1) < 0:
             return cand, i, f
         if i == 0 and f == 0:
             return None            # ni el párrafo entero: no hay ancla
@@ -393,6 +399,12 @@ def construir(parrafos, original, propuesta, autor, motivo="", antes="", despues
                     continue
                 cand, ci, cf = unico
                 pal_n = nuevo.split(" ")
+                if not " ".join(pal_n[ci:len(pal_n) - cf]) and (ci or cf):
+                    # Una palabra que solo SALE se lleva una vecina: «cerrada sobra» → «cerrada». Sola,
+                    # dejaba sus dos espacios («cerrada  que»): aceptar todo no era la propuesta (4-oct).
+                    con_vecina = _unico_en(p["texto"], None, p["texto"], ci - 1 if ci else ci, cf if ci else cf - 1)
+                    if con_vecina:
+                        cand, ci, cf = con_vecina
                 lote.append({
                     "op": "reemplazar", "parrafo": p["i"], "huella": p["huella"],
                     "buscar": cand,

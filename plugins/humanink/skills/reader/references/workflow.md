@@ -14,35 +14,64 @@ ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; 
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 bash "$ROOT/scripts/hi-context.sh" "$CARPETA"
+python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
 
 echo "=== CHAPTERS (latest versions) ==="
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA"
+# hi-manuscrito y no latest-chapters a secas: con la ruta de UN fichero sin «-vN» en el nombre,
+# latest-chapters no devolvía nada y el informe se quedaba sin medidas (28-nov-2026).
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista
 
 echo "=== OBJECTIVE MEASUREMENT (prose_stats) ==="
-bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" | grep -vF '(no previous chapters)' | while IFS= read -r f; do
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista | grep -vF '(no previous chapters)' | while IFS= read -r f; do
   python3 "$ROOT/scripts/ai-parser/prose_stats.py" "$f"
 done
 
+echo "=== FIGURES (images really embedded) ==="
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista | grep -vF '(no previous chapters)' | while IFS= read -r f; do
+  python3 "$ROOT/scripts/figuras.py" "$f"
+done
+
+echo "=== MANUSCRIPT (the whole text, to read with Read) ==="
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --a /tmp/humanink/manuscrito-lector.txt
+
 echo "=== OUTPUT ==="
-SLUG=$(basename "${ARGUMENTS%.*}" 2>/dev/null | tr ' ' '-' | tr '[:upper:]' '[:lower:]' || echo "manuscrito")
+SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
 DEST=$([ -d "$CARPETA" ] && echo "$CARPETA" || dirname "$CARPETA")
-OUT_MD="$DEST/informe-lectura-${SLUG}.md"
-OUT_DOCX="$DEST/informe-lectura-${SLUG}.docx"
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-lectura-${SLUG}").md"   # « (2)» si ya hay uno
+OUT_DOCX="${OUT_MD%.md}.docx"
 # Número de versión del manuscrito (-v31 o el antiguo -b31, en cualquier caja). Es la clave que
 # une las tres series del proyecto: palabras, intervenciones y calidad.
 VER=$(basename "$CARPETA" | sed -nE 's/.*-[vVbB]0*([0-9]+).*/\1/p')
 [ -z "$VER" ] && VER=$(bash "$ROOT/scripts/latest-chapters.sh" "$DEST" 2>/dev/null | tail -1 \
-  | xargs -I{} basename {} 2>/dev/null | sed -nE 's/.*-[vVbB]0*([0-9]+).*/\1/p')
-OUT_JSON="$DEST/informe-lectura${VER:+-v$VER}.json"
+  | sed -nE 's/.*\///; s/.*-[vVbB]0*([0-9]+).*/\1/p')   # sin xargs: falla con rutas largas o con apóstrofo
+# El libro, con la misma regla que la comparación de versiones del Studio (pasadas.mjs): el nombre
+# del manuscrito sin la versión, sin tildes ni signos. «El_que_piensa_lidera-v5.docx» →
+# «el-que-piensa-lidera». Sin él, dos libros con la misma versión en la misma carpeta (Descargas) se
+# pisaban la nota (4-nov-2026).
+MANUS="$CARPETA"
+if [ -d "$CARPETA" ]; then
+  _UNO=$(bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" 2>/dev/null | grep -vF '(no previous chapters)')
+  [ -n "$_UNO" ] && [ "$(printf '%s\n' "$_UNO" | wc -l | tr -d ' ')" = 1 ] && MANUS="$_UNO"
+fi
+LIBRO=$(python3 "$ROOT/scripts/ooxml/libros.py" libro "$MANUS" 2>/dev/null)
+OUT_JSON="$DEST/informe-lectura${LIBRO:+-$LIBRO}${VER:+-v$VER}.json"
 echo "Report will be saved to: $OUT_MD"
-echo "Scores will be saved to: $OUT_JSON  (versión: ${VER:-sin numerar})"
+echo "Scores will be saved to: $OUT_JSON  (libro: ${LIBRO:-?} · versión: ${VER:-sin numerar})"
 ```
 
-The context section loads, if present: `biblia.md` (tone, characters, universe, audience), `estilo.md` / `perfil-autor.md` (voice, rules, genre), `escaleta.md` (the chapter's function in the arc). If the author declared a **reference style** or **genre/subgenre** in `$ARGUMENTS` (`--genre`, `--style`), honor it.
+The context section loads, if present (the `.md`, or its Word when the `.md` is gone): `biblia` (tone, characters, universe, audience), `estilo` / `perfil-autor` (voice, rules, genre), `escaleta` (the chapter's function in the arc). If the author declared a **reference style** in `$ARGUMENTS` (`--style`), honor it. **What kind of book it is comes from the OBRA block** (§0).
 
-If `$ARGUMENTS` points to a `.md`/`.docx` file, read it as the text. If to a folder, read the manuscript chapters. **If only part of the novel is present, say so and assess the structure as what it is (e.g. Act 1); make clear the full arc is pending.**
+**Read the whole manuscript: do every `Read` the MANUSCRIPT block lists, in order, before scoring anything.** It is the latest version, read with the plugin's own reader (pending changes accepted, every embedded image as «[imagen incrustada]»), never the bible or a report. **If only part of the novel is present, say so and assess the structure as what it is (e.g. Act 1); make clear the full arc is pending.**
 
-**Detect fiction vs. non-fiction.** If the manuscript is an **essay / non-fiction**, keep the §1–§11 skeleton but apply the **ESSAY MODE** substitutions (bottom of this file) and declare it in §1.
+**Fiction or non-fiction: the OBRA block decides (§0).** If it says **non-fiction** (essay, memoir or manual), keep the §1–§11 skeleton but apply the **ESSAY MODE** substitutions (bottom of this file) and declare it in §1.
+
+**Images and infographics: only the FIGURES block decides what is missing.** A Word turned into
+text loses its images: pandoc writes each one as «[]» or «![](media/…)», and those are images that
+ARE in the book, not holes. An infographic is missing ONLY if `figuras.py` lists it under «SIN
+imagen» (a caption with no image next to it, or a placeholder the author typed, like «[Infografía
+3.2 …]»). If it says «SIN imagen: 0», never write that figures are missing, never count «[]», and
+never make images a blocker. Quote its numbers as they come (images embedded, captions, captions
+without image).
 
 **The objective measurement is mandatory before scoring — do not count any of this by hand.**
 
@@ -55,7 +84,7 @@ author-marked beats, and your reading of what the numbers *mean* for this genre.
 ## 3. The integrated report — §1 to §12
 
 ### §0 · Genre and structural lens — fix them BEFORE scoring anything
-Take the genre the author declares (`--genre`, the Studio's «EL GÉNERO ES» block, the author profile or the bible). If there is none and you cannot tell, ask; never assume a thriller. Then read the whole report through the lens of that genre:
+**The OBRA block is binding**: it says whether the book is fiction or non-fiction, its type (novel, stories, script, essay, memoir, manual), its genre or essay class, the lens, whether the BPS applies, and — for anything that is not a novel — the six dimensions to score. It comes from what the author said (`--tipo`, `--genero`, `--clase`, or `obra.json`, where an earlier answer was saved) or, marked PROPUESTO, from the bible. The Studio's «EL GÉNERO ES» block, when present, says the same. **If it says FALTA, stop before reading the book**: read only its first pages, propose the type and the genre, and end your answer with the block's three questions and the exact relaunch, e.g. `/humanink:reader <carpeta> --tipo novela --genero negra` (a 20-minute report through the wrong lens costs more than one question). Only when nobody can answer (a background run) follow the block's PROPUESTOS rule. Never assume a thriller. Then read the whole report through the lens of that genre:
 - **Plot lens** — thriller & suspense, crime/noir, romance, genre fantasy & SF, historical, horror: Save the Cat, acts, early hook, rising stakes and chapter cliff-hangers are what its reader expects.
 - **Literary lens** — literary fiction, autofiction & memoir: the structure follows the book's own design (emotional or thematic progression, recurring motifs, time, point of view). Do not map it to beats, and do not demand an early hook or cliff-hangers.
 - **Cumulative/choral lens** — visionary, symbolic or metaphysical fiction, choral novels: meaning builds by layers, symbols and voices, with no mandatory single protagonist or classic antagonist. A contemplative pace and an open or contemplative chapter ending are choices, not defects; judge symbolic coherence, cumulative progression, clarity of the inner world and what each voice adds.
@@ -69,7 +98,7 @@ Score **0–10** each + the **overall (mean)**. Table: aspect · score · diagno
 1. Characters · 2. Plot · 3. Description · 4. Dialogue · 5. Narrative pacing · 6. Chapter endings (cliff-hanging in the plot lens; in the literary or cumulative lens, whether each ending closes or opens what the chapter set up — an open or contemplative ending is not a defect) · 7. Readability · 8. Vocabulary · 9. Evocation · 10. Settings.
 
 ### §3 · Literary style — voice radiography (10 axes)
-Score **10 axes 0–10** + overall. Axes: 1. Concision · 2. Rhythmic alternation · 3. Economy of adjective/adverb · 4. Parentheticals & expressive punctuation · 5. Subtext density · 6. Descriptive restraint · 7. Imagery/evocation · 8. Clinical voice/distance · 9. Atmosphere/dread · 10. Voice originality. Lean on Step 0 for axes 1–4. The score measures **trait intensity**, not superiority. Give the **radar data as a table** (manuscript vs. the declared authors + 1–2 genre references) with the mandatory note: *famous-author profiles are illustrative fingerprints, not measurements of their work*. Close with a diagnosis: orientation, level, what it lacks.
+Score **10 axes 0–10** + overall. Axes: 1. Concision · 2. Rhythmic alternation · 3. Economy of adjective/adverb · 4. Parentheticals & expressive punctuation · 5. Subtext density · 6. Descriptive restraint · 7. Imagery/evocation · 8. Clinical voice/distance · 9. Atmosphere/dread · 10. Voice originality. Lean on Step 0 for axes 1–4. The score measures **trait intensity**, not superiority. Then the **comparison table**, with exactly these columns and no others: `| Eje | Tu manuscrito | [Autor 1] | [Autor 2] | … | [Referencia del género] |` — the authors the author declares (up to four) + 1–2 references of the genre; if none are declared, three of your choice, saying so. One row per axis and **a number in every cell**: the ten scores of the manuscript and of every reference, never «—». Under it, the mandatory note: *famous-author profiles are illustrative fingerprints, not measurements of their work*. **The spider charts go under that table, one per reference column — always, this is not optional, in fiction and in non-fiction — and the script of §5 draws them with its numbers: do not write them yourself.** With an empty cell it cannot draw that reference, and without all of them there is no Word. Close with a diagnosis: orientation, level, what it lacks.
 
 ### §4 · Structure: plot & subplot
 Read the structure **with the lens of §0**. **Plot lens:** check it against **Save the Cat (Snyder)**, act division, and **5- and 8-point** arcs; map chapters onto the beats (Opening Image, Set-up, Theme Stated, Catalyst, Debate, Break into Two…) and say which are present/missing; **rise of stakes:** do the stakes climb each chapter? Demonstrate it; detect **boredom valleys** (scenes that lose tension). **Literary or cumulative lens:** do NOT map it to beats or judge it by them; show the book's own design (progression, motifs, voices, time) and where it falters within that design — a quiet stretch is a defect only if it breaks it. In every lens, detect errors and holes. Subplots: which exist, seeded/developed, any that's redundant. **STRUCTURE score 0–10.**
@@ -202,12 +231,36 @@ The JSON brings `ai_level`, `metrics` (`overall_ai_score`, `burstiness`, `approx
 ---
 
 ## ESSAY MODE (non-fiction) — substitutions
-Keep the §1–§11 skeleton and §11.bis, but: **§2** → 7 essay axes 0–10 (index/structure · chapter internal structure · practical part/exercises · readability · vocabulary · bibliography — APA7? · difference vs. category leaders). **§4** → argumentative arc (problem → method → defense → call to action), "rise of stakes" = how the stakes escalate **for the reader**. **§5** → thesis, controlling idea + counter-idea (dramatized with cases vs. preached). **§6** → authorial voice/ethos & addressee (the constructed "you-reader", collective antagonist). **§7** → essay subgenre, expected tropes, comparison with category leaders. **§9** weighs the real channel (traditional vs. self-publishing/brand+community) and penalizes content ageing. **§10** weighs online & community over retail if the book is born from a personal brand.
+For the three non-fiction types of the OBRA block: **essay**, **memoir** and **practical manual**. Keep the §1–§11 skeleton, §11.bis, §12 and the same bar; what changes is what you look at. First write the working documents the block asks for and use them throughout. Do not judge what this kind of book does not have: no beats, cliff-hangers, subplots or invented characters.
+
+- **§2** → the **six dimensions of the OBRA block**, 0–10 each, + the overall (mean). They replace the ten aspects, and they are different for an essay, a memoir and a manual. Under the table, one line each and **without a score**: index and structure of the chapters · readability · vocabulary · sources and bibliography, as much as this kind of book needs (APA 7 only if it is academic) · a practical part, if it has one · what sets it apart from the leading books of its category.
+- **§3** → the same ten axes **with the same names**, the same table and the **same mandatory spider charts**, against authors of its kind (essayists, memoirists, writers of manuals). Read axis 5 (subtext) as *what the text implies without stating it*, axis 8 (clinical voice) as *the author's distance from the reader*, and axis 9 (atmosphere/dread) as *tone and immersion*, and say so under the table.
+- **§4** → **Essay:** the argumentative arc (problem → method → defense → call to action, or the one its class uses): does each chapter advance the thesis, and is any line of argument left open? **Manual:** the progression: what the reader can do at the end of each chapter, and whether a step is missing. **Memoir:** the narrator's arc and the design of time (what is told, in what order and from which present). "Rise of stakes" = how what is at stake grows **for the reader** (in a memoir, for the narrator). Boredom valleys = chapters that repeat or add nothing.
+- **§5** → **Essay:** the thesis. **Manual:** the promise to the reader. **Memoir:** what the life it tells comes to mean. In all three, controlling idea + counter-idea, shown with cases or scenes vs. preached.
+- **§6** → **Essay and manual:** the author's voice and authority, and the addressee (the "you" the book builds, what they already know, the collective antagonist if there is one). **Memoir:** the narrator as a character, and the real people: are they complex, is the portrait fair, is the distance right?
+- **§7** → the class of essay (or type) in the OBRA block: what it demands, what is **not** a defect in it, the conventions its reader expects, and the comparison with the leading books of its category.
+- **§8** → first person, no hedging, with these questions instead of the ones about subplots, characters, dialogue, twists and the ending: overall assessment · what you liked most/least · was there boredom and where · when it hooked you · did the thesis or the promise convince you, and where did you stop believing it · do you trust the author, and why · did you feel the book was speaking to you · the case, example or exercise that stayed with you, and the one that does not work · a chapter or section to cut · what you think or do differently after reading it · anything off-tone/unfortunate · lengthen or trim · the single change that would make the biggest difference. **Memoir:** also your impression of the narrator and of each important person, whether the dialogue is believable, whether it rings true, and what you missed being told.
+- **§9** weighs the real channel of its class (traditional vs. self-publishing/brand + community) and penalizes content that ages.
+- **§9.bis** → skip it, and leave the BPS out of the summary table, the charts, the data and the chat summary.
+- **§10** weighs online & community over retail if the book is born from a personal brand.
 
 ---
 
 ## 4. Charts (data + optional images)
-Include the chart **data as tables** inside the report: style radar (10 axes vs. references), interest/tension curve scene by scene (peaks & valleys), structure map (beats in the plot lens; the book's own design otherwise), stakes escalation by chapter, **BPS by pillar (achieved vs. max, the 4 pillars — §9.bis)**, and gain-per-option (Structure 0–10 + PPT 0–100). If `python3` with `matplotlib` is available locally, you MAY also render these as PNGs and embed them in the Word; if not, the data tables are the deliverable (do not fail over missing charts).
+Include the chart **data as tables** inside the report: style radar (10 axes vs. references), interest/tension curve scene by scene (peaks & valleys), structure map (beats in the plot lens; the book's own design otherwise), stakes escalation by chapter, **BPS by pillar (achieved vs. max, the 4 pillars — §9.bis)**, and gain-per-option (Structure 0–10 + PPT 0–100). **Charts are drawn by the Word engine, not by matplotlib** (never use or ask for matplotlib, never embed PNGs). Write each chart in the `.md` as a code block tagged `grafico` with a JSON inside; `md2docx.py` turns it into a native Word chart, with no install, on Mac and Windows alike. Two types: `radar` and `barras` (horizontal bars), up to 4 series each.
+
+**The style radars are mandatory, and you do not write them:** the script of §5 draws one per reference column of the §3 table, right under it, with its numbers. For BPS by pillar and gain-per-option you may add a `barras` block next to their tables. The block starts with the three backticks and the word `grafico`, and ends with three backticks (the four-backtick lines only frame the example: do not copy them):
+
+````
+```grafico
+{"tipo": "barras", "titulo": "BPS por pilar", "max": <el máximo más alto de los cuatro>,
+ "categorias": ["A · Estructura", "B · Contenido", "C · Mercado", "D · Señales"],
+ "series": [{"nombre": "Conseguido", "valores": [<los cuatro subtotales>]},
+            {"nombre": "Máximo", "valores": [<la suma de los pesos de cada pilar>]}]}
+```
+````
+
+Valid JSON only: double quotes around the texts, none around the numbers, decimals with a point, no trailing commas, one value per category, and none above `"max"`. A block that does not parse is dropped from the Word without a warning, and one bad number can take the other charts with it: that is why §5 checks them all. Keep the data tables too.
 
 ## 5. Save the report
 
@@ -221,6 +274,7 @@ Antes de convertir a Word, escribe con Write un `$OUT_JSON` con las notas que ac
   "version": 31,
   "fecha": "2026-08-21",
   "manuscrito": "NEMI-m01-v31.docx",
+  "documento": "NEMI-m01-v31.docx",
   "palabras": 72248,
   "puntuaciones": {
     "global": 68, "desarrollo": 72, "estilo": 64, "estructura": 71,
@@ -232,24 +286,71 @@ Antes de convertir a Word, escribe con Write un `$OUT_JSON` con las notas que ac
 Omite la clave que no hayas calculado; no inventes ninguna. Si `$VER` vino vacío, deja
 `"version": null` — el informe sigue valiendo, sólo que no entra en la serie.
 
+**El nombre del fichero es `$OUT_JSON` tal cual, sin retocarlo**: `informe-lectura-<libro>-v<N>.json`
+(p. ej. `informe-lectura-el-que-piensa-lidera-v5.json`). Es el nombre que busca la comparación de
+versiones del Studio; si lo cambias, la nota no aparece en la curva, y sin el libro en el nombre
+otro libro de la misma carpeta con la misma versión la pisaría. `"documento"` repite el nombre del
+manuscrito por lo mismo.
+
 **Por qué importa:** sin este fichero las cifras mueren dentro del Word. Sobre una novela con
 treinta versiones son treinta análisis que no se pueden comparar, y se pierde el único gráfico que
 demuestra que una reescritura funcionó: la curva de calidad junto a la de palabras. Un `.docx` se
 lee; un `.json` se compara.
 
-The output paths (`$OUT_MD`, `$OUT_DOCX`) were computed in the first block. Write the complete
-integrated report to `$OUT_MD` with the Write tool (the Word must carry **page numbers** in the
-footer). Then convert to Word and record the invocation — one block (estimate
-`_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
+The first block printed the output path («Report will be saved to: …»). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten.
+Write the complete integrated report there with the Write tool (the Word must carry **page numbers** in the footer).
+**«Comillas españolas» are only for literal quotes from the manuscript** — they are checked against
+the text below; for anything else (a reference author's words, a label) use “comillas inglesas”.
+At the very end of the report, and only there, add this exact data block: the global score out of
+10 (the `global` of the JSON above divided by 10, one decimal) and one sentence. The integrated
+report reads it; it does not appear in the Word.
+
+````
+```json
+{"nota": 6.8, "resumen": "una frase"}
+```
+````
+
+Then check, convert to Word and record the invocation — one block. Replace `<ruta del .md>` with
+that path, and estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it (shell
+variables do not survive from one block to the next, so this block computes what it needs):
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Informe de lectura — $(basename ${CARPETA})"
-[ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
-echo "✓ Markdown conservado: $OUT_MD"
-bash "$ROOT/scripts/hi-log.sh" awos-lector "Lector (07)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
+OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+# Las citas: cada «…» del informe tiene que estar en el libro, tal cual.
+# (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
+python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"; CITAS=$?
+# Las arañas del §3: obligatorias, una por referente. Las dibuja el script con los números de su tabla,
+# y mira que todos los gráficos estén bien escritos: uno mal escrito no llega al Word y nadie avisa.
+python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --poner; ARANAS=$?
+if [ "$CITAS" -eq 1 ] || [ "$ARANAS" -ne 0 ]; then
+  echo "✗ Sin Word todavía: arregla $OUT_MD y vuelve a pasar este bloque."
+else
+  # Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
+  OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
+  python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe de lectura — $(basename "$CARPETA")"
+  # Y que estén dentro del Word, que es lo que abre el autor.
+  if python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --estilo --word "$OUT_DOCX"; then
+    echo "✓ Word ready: $OUT_DOCX"
+    bash "$ROOT/scripts/hi-log.sh" awos-lector "Lector (07)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+  else
+    rm -f "$OUT_DOCX"   # el que acaba de hacer este bloque: así, al repetirlo, no se quedan dos
+    echo "✗ El Word no está bien. El informe está entero en $OUT_MD"
+  fi
+  echo "✓ Markdown conservado: $OUT_MD"
+fi
 ```
+
+**If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it,
+rewrite the `.md` and run the block again. **If the charts check finds something** (each «✗»
+says the line and what is wrong), fix only that in the `.md`, with the numbers of its table, and run
+the block again: never remove a chart to pass it, and never change a score you already gave. Never
+deliver the report with a false quote or without the style radars. **If the `.md` passes and it is
+the Word that is not right**, run the block once more; if it says the same again, stop and tell the
+author what it says and where the `.md` is.
 
 ## 6. Chat summary
 
@@ -259,7 +360,7 @@ bash "$ROOT/scripts/hi-log.sh" awos-lector "Lector (07)" "$CARPETA" "$MODO" "${_
 Desarrollo: [X]/10 · Estilo: [X]/10 · Estructura: [X]/10 · PPT: [XX]/100 · BPS: [XX]/100 ([género])
 Recomendación de revisión: [opción] (gana Estructura X→Y, PPT X→Y)
 
-Word: informe-lectura-[slug].docx
+Word: [the file name in the «✓ Word ready» line]
 ```
 
 - PPT ≥ 70 → "✅ Competitiva. Pulir con `/humanink:copyeditor`."

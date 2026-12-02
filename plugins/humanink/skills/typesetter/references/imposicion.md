@@ -1,82 +1,95 @@
-# Imposición de interior — páginas pares e impares
+# Imposición de interior: páginas pares e impares
 
-Criterios de la tradición editorial española, coincidentes con Chicago. Un interior bien
-impuesto es lo que distingue un libro de un documento impreso, y es de lo primero que mira
-un librero o un editor.
+Criterios de la tradición editorial española, que coinciden con Chicago. Un interior bien
+impuesto es lo que separa un libro de un documento impreso, y es de lo primero que mira un
+librero o un editor.
 
 ## Las cinco reglas
 
-1. **Todo arranque abre en impar (recto).** Prólogo, partes, capítulos, apéndices y
-   cualquier sección final. Nunca en par.
+1. **Todo arranque abre en impar (página derecha).** Prólogo, partes, capítulos, dedicatoria,
+   epígrafe, agradecimientos, «Sobre el autor», índice. Nunca en par.
 2. **Orden de preliminares:**
 
    | Pág. | Qué va |
    |---|---|
-   | 1 | Portadilla — solo el título, en cuerpo pequeño |
-   | 2 | Créditos y copyright (verso de la portadilla) |
-   | 3 | Portada — título grande, subtítulo y autor, en impar |
-   | 4 | Blanca de cortesía |
-   | 5 | Arranque del texto (prólogo o capítulo 1), en impar |
+   | 1 | Portadilla: solo el título, en cuerpo pequeño |
+   | 2 | Créditos y copyright (detrás de la portadilla) |
+   | 3 | Portada: título grande, subtítulo y autor |
+   | 4 | Blanca |
+   | 5 | Primer arranque (dedicatoria, epígrafe o capítulo 1) |
 
-3. **Las blancas de cortesía van totalmente blancas:** sin folio y sin cornisa.
-4. **Las páginas de arranque no llevan cornisa**, pero sí folio al pie.
-5. **Los preliminares no llevan folio visible.**
+3. **Las blancas van blancas del todo:** sin folio y sin cornisa.
+4. **Las páginas de arranque no llevan cornisa**, pero sí el folio al pie.
+5. **Los preliminares no llevan folio.**
 
-## Cómo está implementado
+Y una consecuencia: el libro siempre tiene un número par de páginas. Si sale impar, va una
+blanca al final.
 
-En `scripts/md2book-html.py`, dentro de la constante `CSS`.
+## Por qué el CSS no basta
 
-```css
-/* Arranques siempre en impar. Se declara DOS veces a propósito:
-   `recto` sólo es válido en break-before (nivel 3); en la propiedad antigua
-   page-break-before puede ignorarse. La antigua la soportan todos los motores. */
-h1, .page-title, .page-dedication {
-  page-break-before: right;   /* legacy: universal */
-  break-before: recto;        /* moderno: mismo efecto */
-}
+El CSS pide cada arranque en impar (`break-before: right`). **WeasyPrint y Prince lo cumplen;
+Chrome no**: trata la orden como un salto de página normal y abre capítulos en par. Tampoco
+hace `string-set`, así que no puede poner el título del capítulo en la cornisa.
 
-/* Blancas totalmente limpias: sin folio (bottom-*) y sin cornisa (top-*) */
-@page :blank {
-  @top-left   { content: none } @top-center   { content: none } @top-right   { content: none }
-  @bottom-left{ content: none } @bottom-center{ content: none } @bottom-right{ content: none }
-}
+Como no siempre hay WeasyPrint, el maquetador **no se fía del motor**: `imponer_pdf.py` hace el
+PDF, mira dónde ha caído cada arranque y mete las blancas que falten. Con WeasyPrint casi no
+tiene que hacer nada (como mucho la blanca final); con Chrome mete una por cada arranque que
+cayó en par.
 
-/* Página de arranque: sin cornisa, con folio */
-@page chapter-start { @top-left { content: none } @top-right { content: none } }
-```
+## Cómo está hecho
 
-**Los preliminares son tres `<section>` seguidas** —portadilla → créditos → portada—, cada
-una con `page-break-after: always`. **La blanca de la página 4 no se inserta**: la genera
-sola el salto a impar del primer arranque. Meter blancas a mano es el error clásico: en
-cuanto cambia algo antes, aparecen dobles.
+**`scripts/md2book-html.py`** escribe el HTML del libro:
 
-## Verificación antes de entregar el PDF
+- Cada arranque es un bloque con la clase `.impar` y, delante, una señal `<!--impar:N-->`
+  numerada. Con `--marcas`, dentro del bloque va además una marca invisible `QQA001QQ` que se
+  puede leer en el texto del PDF.
+- `.impar` lleva `page-break-before: right` y `break-before: right`: las dos formas, porque
+  según el motor vale una u otra.
+- Tres tipos de página en el CSS:
+  - `@page :blank`, las blancas que pone el propio motor al saltar a impar (WeasyPrint, Prince);
+  - `@page blanca`, las que mete `imponer_pdf.py` (clase `.blanca`, una página entera vacía);
+  - `@page preliminares`, portadilla, créditos y portada.
 
-```python
-import re, subprocess
-texto = subprocess.run(["pdftotext", PDF, "-"], capture_output=True, text=True).stdout
-pags = texto.split("\f")
+  Las tres, sin folio ni cornisa.
+- Cornisas al pie. En par: folio a la izquierda y el título del libro en el centro (va escrito
+  en el CSS, así que sale con cualquier motor). En impar: el título del capítulo en el centro
+  (`string(capitulo, first-except)`, que no sale en la propia página de arranque) y el folio a
+  la derecha.
+- El margen interior (el del lomo) es el ancho: derecho en par, izquierdo en impar.
+- **La blanca de la página 4 no se escribe a mano**: sale sola del salto a impar del primer
+  arranque. Meter blancas a mano es el error clásico: en cuanto cambia algo antes, salen dobles.
 
-# 1) Los preliminares están en su sitio y la 4 va en blanco
-assert not pags[3].strip(), "la página 4 debería ser una blanca de cortesía"
+**`scripts/imponer_pdf.py <libro.html> <libro.pdf>`** hace el PDF de imprenta:
 
-# 2) Ningún arranque cae en par
-mal = [i for i, p in enumerate(pags, 1)
-       if re.match(r"^(CAPÍTULO|.*PARTE|APÉNDICE|PRÓLOGO)", " ".join(p.split()))
-       and i % 2 == 0]
-assert not mal, f"aperturas en página par: {mal}"
-```
+1. Pinta una prueba con las marcas y mira en qué página cae cada arranque.
+2. Delante de cada arranque que cae en par, mete una `.blanca`. Tras un salto forzado el texto
+   no se recoloca, así que lo de detrás solo se corre una página y el cálculo es exacto. Repinta
+   para confirmarlo (hasta 4 vueltas).
+3. Si el total sale impar, una blanca al final.
+4. Rellena el índice con las páginas de verdad.
+5. Pinta el PDF bueno, sin marcas, y comprueba que es igual a la última prueba.
+6. Revisa: preliminares en 1-3 y la 4 en blanco, ningún arranque en par, preliminares sin
+   folio, arranques solo con el folio al pie, blancas vacías de verdad.
+7. Da las páginas y el lomo.
 
-## Consecuencia obligatoria: el lomo se recalcula DESPUÉS
+Elige el motor solo (WeasyPrint, luego Prince, luego Chrome); `--motor` lo fuerza y `--json`
+devuelve el resultado para otro programa. Sale con **0** si todo está bien, **1** si el PDF
+está pero alguna comprobación falla (no está listo para KDP) y **2** si no ha podido hacerlo.
 
-Las blancas añaden páginas — en un libro de unos 16 capítulos, entre 10 y 20. El recuento
-final cambia, y con él el grosor del lomo:
+Las pruebas están en `scripts/test_maquetacion.py` (en la raíz del plugin): pasan un libro
+pequeño por los dos motores y comprueban cada regla.
+
+## El lomo se calcula DESPUÉS de imponer
+
+Las blancas añaden páginas: en un libro de unos 16 capítulos con Chrome, entre 10 y 20. El
+recuento final cambia, y con él el grosor del lomo:
 
 ```
 lomo_mm = páginas × 0.0635   (papel crema)
 lomo_mm = páginas × 0.0572   (papel blanco)
 ```
 
-**Nunca calcules el lomo antes de imponer.** Y cada vez que cambie el recuento hay que
-regenerar la cubierta: pasarle a `/humanink:cover --wrap --pages N` el número de páginas
-del PDF ya impuesto, no el del manuscrito. Un lomo mal calculado es rechazo directo en KDP.
+`imponer_pdf.py` ya lo da con las páginas del PDF impuesto. **Nunca lo calcules con las del
+manuscrito.** Cada vez que cambie el recuento hay que rehacer la cubierta, pasándole a
+`/humanink:cover --wrap --pages N` las páginas del PDF de imprenta. Un lomo mal calculado es
+rechazo directo en KDP. Por debajo de 80 páginas, KDP no deja poner texto en el lomo.

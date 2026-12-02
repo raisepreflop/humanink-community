@@ -14,7 +14,15 @@ Antes de nombrar a nadie, lee la lista real de colaboradores instalados:
 
 ```bash
 _HI="${CLAUDE_PLUGIN_ROOT:-$HOME/.humanink}"; [ -d "$_HI/i18n" ] || _HI="$HOME/.humanink"
-python3 -X utf8 -c "import json,sys;d=json.load(open(sys.argv[1]));[print(k,'·',v.split('—')[0].strip() if '—' in v else v[:60]) for k,v in sorted(d.items())]" "$_HI/i18n/descriptions.es.json" 2>/dev/null || ls "$_HI/skills" 2>/dev/null
+python3 -X utf8 -c "import json,os,sys
+try: d=json.load(open(sys.argv[1]))
+except Exception: d={}
+s=sys.argv[2]
+hay=sorted(k for k in os.listdir(s) if os.path.isfile(os.path.join(s,k,'SKILL.md'))) if os.path.isdir(s) else sorted(d)
+for k in hay:
+    v=d.get(k,'')
+    print(k,'·',v.split('—')[0].strip() if '—' in v else v[:60] or k)
+" "$_HI/i18n/descriptions.es.json" "$_HI/skills" 2>/dev/null || ls "$_HI/skills" 2>/dev/null
 ```
 
 **Solo puedes derivar a alguien que salga en esa lista.** Nada de recomendar un colaborador que
@@ -51,7 +59,13 @@ El autor no dice «quiero un informe de lectura». Dice «no sé si esto se sost
 | «quiero que me lo corrijan», «las comas», «la ortografía» | el corrector |
 | «esto suena a IA», «suena raro» | el humanizador |
 | «no sé si el mercado quiere esto», «qué se vende» | el analista de mercado |
+| «hazme todos los informes», «quiero verlo todo de una vez» | el informe integrado |
+| «tengo la biblia, ¿qué escribo en cada escena?» | el guion de escenas |
+| «acabo de escribir una escena», «¿cumple lo que tenía previsto?» | verificar escena |
 | «tengo que reescribir y no sé por dónde» | el plan de reescritura |
+| «limpia rayas, comillas y nombres antes de reescribir» | la fase cero |
+| «aplica el plan», «¿qué toca ahora?» | la pasada de reescritura |
+| «¿cómo va la reescritura?», «apunta que he decidido esto» | la bitácora |
 | «quiero preparar el libro para publicar» | maquetación y portada |
 | «no sé por dónde empezar el libro» | el coach y la biblia |
 
@@ -78,7 +92,8 @@ Cuando lo tengas claro, responde con estas cuatro cosas y nada más:
 
 Y una advertencia honesta cuando toque: si el encargo cuesta varios minutos o varias llamadas —un
 informe de lectura del libro entero, un plan de reescritura—, dilo antes. El autor paga su propio
-consumo y merece saberlo antes de pulsar, no después.
+consumo y merece saberlo antes de pulsar, no después. Con el **informe integrado** dilo entero:
+tarda más de una hora, son cerca de 100 páginas y gasta muchos tokens.
 
 ---
 

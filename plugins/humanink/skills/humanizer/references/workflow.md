@@ -52,6 +52,7 @@ fi
 If any Python dependency is missing (`python-docx`, `textstat`), install it:
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 $PYTHON -m pip install --quiet python-docx textstat 2>/dev/null || true
 ```
 
@@ -76,6 +77,11 @@ $PYTHON -m pip install --quiet python-docx textstat 2>/dev/null || true
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+AIPARSER_DIR="$HOME/.awos/ai-parser"
+[ -f "$AIPARSER_DIR/parser.py" ] || AIPARSER_DIR="$ROOT/scripts/ai-parser"
+[ -f "$AIPARSER_DIR/parser.py" ] || AIPARSER_DIR="$HOME/.humanink/scripts/ai-parser"
 mkdir -p /tmp/ai-parser-output
 $PYTHON "$AIPARSER_DIR/parser.py" "ARCHIVO" --format html --output /tmp/ai-parser-output/index.html
 ```
@@ -103,6 +109,7 @@ Before rewriting anything, preserve the original:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 $PYTHON -X utf8 -c "
 import shutil, sys, time
 from pathlib import Path
@@ -119,6 +126,11 @@ Mention at the end: "Original preserved in `.awos-snapshots/` — say 'restore t
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+AIPARSER_DIR="$HOME/.awos/ai-parser"
+[ -f "$AIPARSER_DIR/parser.py" ] || AIPARSER_DIR="$ROOT/scripts/ai-parser"
+[ -f "$AIPARSER_DIR/parser.py" ] || AIPARSER_DIR="$HOME/.humanink/scripts/ai-parser"
 mkdir -p /tmp/ai-parser-output
 $PYTHON "$AIPARSER_DIR/parser.py" "ARCHIVO" --top N --format json --output /tmp/ai-parser-output/analysis.json
 ```
@@ -152,13 +164,31 @@ If the author passed `--style file`, read that file (or the project's `estilo.do
 ### 4c. Save and show
 
 1. Generate the full text with the fragments replaced.
-2. Save it as `[name]-humanizado.docx` next to the original, using the plugin's converter:
+2. Save it next to the original, **never over a file that is already there**. First run this
+   block, replacing `<ruta del original>`: it prints where to write this original's text (and removes
+   anything left there by an earlier try).
    ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-   $PYTHON "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" TEXTO_MD "[name]-humanizado.docx" "Title" 2>/dev/null \
-     || $PYTHON "$(dirname "$0")/../scripts/md2docx.py" TEXTO_MD "[name]-humanizado.docx" "Title"
+   ORIGINAL="<ruta del original>"
+   TEXTO="/tmp/humanink/humanizado-$(printf '%s' "$ORIGINAL" | cksum | cut -d' ' -f1).md"
+   mkdir -p /tmp/humanink && rm -f "$TEXTO" && echo "Escribe aquí el texto: $TEXTO"
    ```
-   (If the original is `.md`/`.txt`, save in the same format and skip the conversion.)
+   Then write the full text (Markdown) with the Write tool to exactly that path, and run this block,
+   replacing `<ruta del original>` (the same one) and `<título>`:
+   ```bash
+   ORIGINAL="<ruta del original>"; TITULO="<título>"
+   PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
+   ROOT="${CLAUDE_PLUGIN_ROOT:-/-}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+   TEXTO="/tmp/humanink/humanizado-$(printf '%s' "$ORIGINAL" | cksum | cut -d' ' -f1).md"
+   [ -s "$TEXTO" ] || { echo "✗ Falta el texto humanizado en $TEXTO: escríbelo y repite el bloque."; exit 1; }
+   # «<nombre>-humanizado.docx» (o .md / .txt, como el original), y « (2)», « (3)» si ya existe.
+   SALIDA="$($PYTHON "$ROOT/scripts/hi-libre.py" copia "$ORIGINAL")" || { echo "✗ No he podido elegir el nombre: no guardo nada."; exit 1; }
+   case "$SALIDA" in
+     *.docx) $PYTHON "$ROOT/scripts/md2docx.py" "$TEXTO" "$SALIDA" "$TITULO" --libro ;;
+     *) cp "$TEXTO" "$SALIDA" ;;
+   esac
+   if [ -s "$SALIDA" ]; then rm -f "$TEXTO"; echo "✓ Guardado: $SALIDA"; else echo "✗ No se ha podido guardar: el texto sigue en $TEXTO"; fi
+   ```
+   Tell the author the name in the «✓ Guardado» line.
 3. Show a **per-fragment diff** in the chat: original (with the fingerprints flagged) → rewritten, and explain in one line which pattern was corrected in each one.
 
 ### 4d. Learning loop — feed the banned list

@@ -332,30 +332,39 @@ mkdir -p "$CARPETA/social/instagram" "$CARPETA/social/facebook" "$CARPETA/social
 BRAND_FILE="$CARPETA/brand-kit.json"
 [ ! -f "$BRAND_FILE" ] && BRAND_FILE=""
 
-if $DO_CONTENIDO; then
-  case "$TIPO_CONTENIDO" in
+# Cada bloque es una shell nueva: el tipo pedido se vuelve a leer aquí.
+TIPO_CONTENIDO="${TIPO_CONTENIDO:-$(printf '%s' "$ARGUMENTS" | grep -oE -- '--content +[A-Za-z0-9_]+' | grep -oE '[A-Za-z0-9_]+$')}"
+TIPO_CONTENIDO="${TIPO_CONTENIDO:-todos}"
+set --; [ -n "$BRAND_FILE" ] && set -- --brand "$BRAND_FILE"   # entre comillas: la carpeta puede llevar espacios
+
+# Dos «case»: en uno solo, «todos» entra en la primera rama y el carrusel no se hace.
+case "$TIPO_CONTENIDO" in
     banner|todos)
-      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram cuadrado $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
-      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram vertical $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
-      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram story $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
-      python3 ~/.awos/gen-social-content.py "$CARPETA" banner facebook feed $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
-      python3 ~/.awos/gen-social-content.py "$CARPETA" banner youtube thumbnail $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
+      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram cuadrado "$@"
+      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram vertical "$@"
+      python3 ~/.awos/gen-social-content.py "$CARPETA" banner instagram story "$@"
+      python3 ~/.awos/gen-social-content.py "$CARPETA" banner facebook feed "$@"
+      python3 ~/.awos/gen-social-content.py "$CARPETA" banner youtube thumbnail "$@"
       ;;
+esac
+case "$TIPO_CONTENIDO" in
     carrusel|todos)
-      python3 ~/.awos/gen-social-content.py "$CARPETA" carrusel instagram carrusel $( [ -n "$BRAND_FILE" ] && echo "--brand $BRAND_FILE" )
+      python3 ~/.awos/gen-social-content.py "$CARPETA" carrusel instagram carrusel "$@"
       ;;
-  esac
-fi
+esac
 
 # ── Video scripts ─────────────────────────────────────────────────────────
 if [ "$TIPO_CONTENIDO" = "guion" ] || [ "$TIPO_CONTENIDO" = "todos" ]; then
   GUION_MD="$CARPETA/social/guion-video.md"
   ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-  cp "$ROOT/skills/community/scripts/templates/guion.md" "$GUION_MD"
-
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$GUION_MD" "$CARPETA/social/guion-video.docx" "Video Script"
-  [ $? -eq 0 ] && rm -f "$GUION_MD"   # el .md solo se borra si el Word salió
-  [ -f "$CARPETA/social/guion-video.docx" ] && echo "✓ Script: $CARPETA/social/guion-video.docx" || echo "✗ No se ha podido crear guion-video.docx: el texto sigue en el .md de la misma carpeta."
+  if [ -f "$CARPETA/social/guion-video.docx" ]; then
+    echo "Ya existe $CARPETA/social/guion-video.docx: se deja como está."
+  else
+    [ -f "$GUION_MD" ] || cp "$ROOT/skills/community/scripts/templates/guion.md" "$GUION_MD"
+    python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$GUION_MD" "$CARPETA/social/guion-video.docx" "Video Script"; HECHO=$?
+    [ "$HECHO" = 0 ] && rm -f "$GUION_MD"   # el .md solo se borra si el Word salió
+    [ "$HECHO" = 0 ] && [ -f "$CARPETA/social/guion-video.docx" ] && echo "✓ Script: $CARPETA/social/guion-video.docx" || echo "✗ No se ha podido crear guion-video.docx: el texto sigue en el .md de la misma carpeta."
+  fi
 fi
 
 ls "$CARPETA/social/"
@@ -499,17 +508,19 @@ Structure the analysis with this format:
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
-if $DO_ESTRATEGIA; then
+# Se convierte lo que esté escrito: cada bloque es una shell nueva y aquí no se sabe qué modo se pidió.
+[ -f "$CARPETA/estrategia-contenidos.md" ] || [ -f "$CARPETA/analisis-semanal.md" ] || echo "✗ No encuentro estrategia-contenidos.md ni analisis-semanal.md en $CARPETA: no se ha convertido nada."
+if [ -f "$CARPETA/estrategia-contenidos.md" ]; then
   python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/estrategia-contenidos.md" \
-    "$CARPETA/estrategia-contenidos.docx" "Content Strategy"
-  [ -f "$CARPETA/estrategia-contenidos.docx" ] && echo "✓ Strategy: $CARPETA/estrategia-contenidos.docx" || echo "✗ No se ha podido crear estrategia-contenidos.docx: el texto sigue en el .md de la misma carpeta."
+    "$CARPETA/estrategia-contenidos.docx" "Content Strategy"; HECHO=$?
+  [ "$HECHO" = 0 ] && [ -f "$CARPETA/estrategia-contenidos.docx" ] && echo "✓ Strategy: $CARPETA/estrategia-contenidos.docx" || echo "✗ No se ha podido crear estrategia-contenidos.docx: el texto sigue en el .md de la misma carpeta."
 fi
 
-if $DO_ANALISIS; then
+if [ -f "$CARPETA/analisis-semanal.md" ]; then
   FECHA=$(date +%Y-%m-%d 2>/dev/null || echo "semana")
   python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/analisis-semanal.md" \
-    "$CARPETA/analisis-$FECHA.docx" "Weekly Analysis"
-  [ -f "$CARPETA/analisis-$FECHA.docx" ] && echo "✓ Analysis: $CARPETA/analisis-$FECHA.docx" || echo "✗ No se ha podido crear analisis-$FECHA.docx: el texto sigue en el .md de la misma carpeta."
+    "$CARPETA/analisis-$FECHA.docx" "Weekly Analysis"; HECHO=$?
+  [ "$HECHO" = 0 ] && [ -f "$CARPETA/analisis-$FECHA.docx" ] && echo "✓ Analysis: $CARPETA/analisis-$FECHA.docx" || echo "✗ No se ha podido crear analisis-$FECHA.docx: el texto sigue en el .md de la misma carpeta."
 fi
 
 echo ""

@@ -19,6 +19,8 @@ ls "$CARPETA" 2>/dev/null | head -5 || echo "Empty or new folder"
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
 [ -f "$CARPETA/perfil-autor.md" ] && echo "PERFIL_EXISTE" || echo "PERFIL_NUEVO"
 ```
 
@@ -99,8 +101,12 @@ what makes an interview feel like a form:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
 echo "=== MANUSCRITOS EN LA CARPETA ==="
-ls "$CARPETA"/*.docx "$CARPETA"/capitulos/*.docx "$CARPETA"/chapters/*.docx 2>/dev/null | head -5 || echo "  (ninguno)"
+# find y no comodines: en zsh, si un patrón no casa (no hay chapters/), no sale ninguno.
+MANUS=$(find "$CARPETA" "$CARPETA/capitulos" "$CARPETA/chapters" -maxdepth 1 -name '*.docx' ! -name '.*' ! -name '~*' 2>/dev/null | sort | head -5)
+echo "${MANUS:-  (ninguno)}"
 echo "=== DOCUMENTOS DE PROYECTO ==="
 for f in biblia.md estilo.md escaleta.md premisa.md sinopsis.md; do
   [ -f "$CARPETA/$f" ] && echo "  $f"
@@ -239,9 +245,11 @@ Then convert to Word:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/perfil-autor.md" "$CARPETA/perfil-autor.docx" "Author profile"
-[ $? -eq 0 ] && rm -f "$CARPETA/perfil-autor.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/perfil-autor.docx" ] && echo "✓ Word ready: $CARPETA/perfil-autor.docx" || echo "✗ No se ha podido crear perfil-autor.docx: el texto sigue en el .md de la misma carpeta."
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/perfil-autor.md" "$CARPETA/perfil-autor.docx" "Author profile"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$CARPETA/perfil-autor.md"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$CARPETA/perfil-autor.docx" ] && echo "✓ Word ready: $CARPETA/perfil-autor.docx" || echo "✗ No se ha podido crear perfil-autor.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ## 6. Final summary

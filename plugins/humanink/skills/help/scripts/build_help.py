@@ -90,17 +90,20 @@ META = {
     "author":      ("01", "Concepto",     ""),
     "analyst":     ("02", "Concepto",     ""),
     "coach":       ("03", "Escritura",    "--bible --outline"),
-    "style":       ("04", "Escritura",    ""),
+    "style":       ("04", "Escritura",    "--informe"),
     "ghostwriter": ("05", "Escritura",    "--rewrite --section --insert"),
     "editor":      ("06", "Escritura",    ""),
     "reader":      ("07", "Escritura",    ""),
     "beta":        ("08", "Escritura",    ""),
+    "integrado":   ("·",  "Escritura",    "--rehacer"),
+    "guion-escenas": ("·", "Escritura",   "--rehacer"),
+    "verificar-escena": ("·", "Escritura", "--cambios"),
     "copyeditor":  ("09", "Reescritura",  ""),
     "humanizer":   ("16", "Reescritura",  "--analyze --humanize --report"),
-    "fase0":       ("·",  "Reescritura",  ""),
-    "plan":        ("·",  "Reescritura",  ""),
-    "pasada":      ("·",  "Reescritura",  ""),
-    "bitacora":    ("·",  "Reescritura",  ""),
+    "plan":        ("·",  "Reescritura",  "--genero"),
+    "fase0":       ("·",  "Reescritura",  "--solo"),
+    "pasada":      ("·",  "Reescritura",  "--pasada --simular"),
+    "bitacora":    ("·",  "Reescritura",  "--decision --estado --informe"),
     "comparar":    ("·",  "Reescritura",  "--serie"),
     "verificar":   ("·",  "Reescritura",  ""),
     "typesetter":  ("10", "Publicación",  "--all --epub --pdf"),
@@ -116,6 +119,7 @@ META = {
     "awap-write":  ("·",  "Confianza",    ""),
     "awap-certificate": ("·", "Confianza", ""),
     "brain":       ("18", "Memoria",      ""),
+    "recepcion":   ("·",  "Panel",        ""),
     "dashboard":   ("·",  "Panel",        ""),
     "log":         ("·",  "Panel",        ""),
     "projects":    ("·",  "Panel",        ""),
@@ -123,6 +127,13 @@ META = {
     "help":        ("·",  "Panel",        ""),
     "diagnostico": ("·",  "Panel",        ""),
 }
+
+# Dentro de cada fase van primero los numerados; los demás, en el orden en que se usan.
+ORDEN = ["guion-escenas", "verificar-escena", "integrado",
+         "plan", "fase0", "pasada", "bitacora", "comparar", "verificar", "recepcion", "help"]
+def orden(fila):
+    num, slug = fila[0], fila[1]
+    return (num, ORDEN.index(slug) if slug in ORDEN else len(ORDEN), slug)
 
 PHASES = ["Concepto","Escritura","Reescritura","Publicación","Marketing","Confianza","Memoria","Panel","Herramientas"]
 PC = {"Concepto":"#0ea5e9","Escritura":"#10b981","Reescritura":"#f59e0b","Publicación":"#8b5cf6",
@@ -166,19 +177,25 @@ for ph in PHASES:
     rows = by_phase[ph]
     if not rows: continue
     print(f"\n{ph}")
-    for num, slug, role, purpose, flags in sorted(rows):
+    for num, slug, role, purpose, flags in sorted(rows, key=orden):
         f = f"   flags: {flags}" if flags else ""
         print(f"  {num}  /{NS}:{slug:<12} {role} — {purpose}{f}")
 
 # ---- HTML ----
 def esc(s): return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+# El manual y la Recepción no van en todos los paquetes: la tarjeta solo remite a lo que hay.
+cierre = ""
+if "recepcion" in present:
+    cierre += f' ¿No sabes por dónde empezar? <b style="color:#FFC400">/{NS}:recepcion</b>.'
+if (ROOT / "user-manual.md").is_file():
+    cierre += " Guía completa: user-manual.md"
 sections = ""
 for ph in PHASES:
     rows = by_phase[ph]
     if not rows: continue
     c = PC[ph]
     cards = ""
-    for num, slug, role, purpose, flags in sorted(rows):
+    for num, slug, role, purpose, flags in sorted(rows, key=orden):
         fl = f'<span class="flags">{esc(flags)}</span>' if flags else ""
         cards += (f'<div class="row"><span class="num">{num}</span>'
                   f'<div class="mid"><div class="cmd">/{NS}:{slug}</div>'
@@ -232,7 +249,7 @@ body{{background:#0a0e14;color:#f0f4f8;font-family:'Inter',system-ui,sans-serif;
     <br>Un fichero por capítulo (<code>capitulos/cap-01-v1.docx</code>) también se detecta — solo
     pierdes la vista del manuscrito completo.</div>
 </div>
-<div class="hint">Truco: añade la ruta del proyecto, p. ej. <b style="color:#FFC400">/{NS}:coach ~/mi-novela --bible</b>. Guía completa: user-manual.md</div>
+<div class="hint">Truco: añade la ruta del proyecto, p. ej. <b style="color:#FFC400">/{NS}:coach ~/mi-novela --bible</b>.{cierre}</div>
 </div>
 <div class="foot">HumanInk <b style="color:#FFC400">{VER_TXT}</b> · humanink.io · {len(items)} comandos en este plugin</div>
 </body></html>"""

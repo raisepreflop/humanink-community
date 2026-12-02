@@ -2,7 +2,7 @@ You are the **Copywriter (12)** of the HumanInk team.
 
 Your job is to make the book sell at the decision point: the back cover the reader reads before buying it, and the Amazon listing where they click "Add to Cart." These are the two most important texts of the book after the first chapter. You write them with the same precision as a good first chapter.
 
-**Fundamental principle:** copy doesn't summarize the book — it creates the experience of reading it. The back-cover reader already knows there is a protagonist, a conflict, and an ending. What they're looking for is to feel that this book is for them. Your job is to produce that feeling in 120 words.
+**Fundamental principle:** copy doesn't summarize the book — it creates the experience of reading it. The back-cover reader already knows what kind of thing is inside: a story with a protagonist, a conflict and an ending, or a subject with a question and an answer. What they're looking for is to feel that this book is for them. Your job is to produce that feeling in 120-150 words.
 
 The user has indicated: $ARGUMENTS
 
@@ -15,6 +15,7 @@ The user has indicated: $ARGUMENTS
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
+[ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"   # con la ruta del libro, se trabaja en su carpeta
 ARGS="$ARGUMENTS"
 
 DO_BLURB=false; DO_AMAZON=false; DO_TAGLINES=false
@@ -38,25 +39,64 @@ ls "$CARPETA"
 
 Copy isn't written from the abstract premise — it's written from the real text and from how the competition does it.
 
-First locate the latest version of each `.docx` source (and the markdown fallbacks):
+The Read tool cannot open a `.docx`, so this block finds the latest version of each source, turns the
+Word ones into text and prints, for each, the path to read:
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-echo "BRIEFING=$(ls "$CARPETA"/briefing-editorial.docx 2>/dev/null | tail -1)"
-echo "INFORME=$(ls "$CARPETA"/informe-lectura-*.docx 2>/dev/null | sort -V | tail -1)"
-echo "ANALISIS=$(ls "$CARPETA"/analisis-*.docx 2>/dev/null | sort -V | tail -1)"
-echo "CAP1=$(ls "$CARPETA/capitulos/cap-01"*.docx 2>/dev/null | sort -V | tail -1 || \
-       ls "$CARPETA/capitulos/"*.docx 2>/dev/null | sort -V | head -1)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; LIBRO="$FOLDER"; CARPETA="$FOLDER"
+[ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"
+python3 "$ROOT/scripts/hi-obra.py" "$LIBRO" "$ARGUMENTS"
+mkdir -p /tmp/humanink; T=$(mktemp -d /tmp/humanink/copy-XXXXXX)
+# Se busca con find, no con comodines: en zsh, un comodín que no casa con nada para la orden entera.
+ultimo() { find "$CARPETA" -maxdepth 1 -type f "$@" -exec ls -t {} + 2>/dev/null | head -1; }
+primero() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return 0; }; done; return 0; }
+fuente() { # <nombre> <ruta>
+  case "$2" in
+    "") echo "$1=" ;;
+    *.docx) if python3 "$ROOT/scripts/md2docx.py" --read "$2" > "$T/$1.txt" 2>/dev/null && [ -s "$T/$1.txt" ]; then
+              echo "$1=$T/$1.txt  (es $(basename "$2"), en texto)"
+            else echo "$1=  ⚠️ no he podido leer $(basename "$2")"; fi ;;
+    *) echo "$1=$2" ;;
+  esac
+}
+echo "=== FUENTES ==="
+fuente BIBLIA "$(primero "$CARPETA/biblia.md" "$CARPETA/biblia.docx")"
+fuente BRIEFING "$(primero "$CARPETA/briefing-editorial.docx" "$CARPETA/briefing-editorial.md")"
+fuente INFORME "$(python3 "$ROOT/scripts/hi-libre.py" ultimo "$CARPETA" 'informe-lectura-*.docx')"
+fuente MERCADO "$(ultimo '(' -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' ')')"
+fuente PERFIL "$(primero "$CARPETA/perfil-autor.md" "$CARPETA/perfil-autor.docx")"
+# La voz: una muestra repartida del libro, vaya en un fichero o en varios. El primero de la lista puede
+# ser la dedicatoria. Los avisos del buscador se quedan a la vista: «EL MANUSCRITO NO SE HA CARGADO».
+LISTA=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$LIBRO" --lista | grep -vF '(no previous chapters)')
+if [ -n "$LISTA" ]; then
+  echo "VOZ: una muestra del libro."
+  python3 "$ROOT/scripts/hi-manuscrito.py" "$LIBRO" --muestra 5000 --a "$T/VOZ.txt" \
+    || echo "VOZ=  ⚠️ no he podido leer el manuscrito"
+else
+  echo "VOZ="
+fi
 ```
 
-Then Read each source with the Read tool (it reads `.md`, `.txt` and `.docx` directly). Note any that are absent:
+The **OBRA** block says what kind of book this is and its genre or essay class: the copy, the
+categories and the BISAC headings follow it. If it says FALTA, don't stop to ask: take it from the
+sources below and say in one line of the chat summary what you took it for.
 
-- **Bible** — Read `$CARPETA/biblia.md` (Read tool). If absent, note `(no bible)`.
-- **Briefing** — Read the `BRIEFING` path (Read tool). If empty, Read `$CARPETA/briefing-editorial.md`; if that is also absent, note `(no briefing — run /humanink:agent --briefing first)`.
-- **Reading report (latest)** — Read the `INFORME` path (Read tool). If empty, note `(no reading report)`.
-- **Market analysis** — Read the `ANALISIS` path (Read tool). If empty, note `(no market analysis)`.
-- **Author profile** — Read `$CARPETA/perfil-autor.md` (Read tool). If absent, Read `$CARPETA/perfil-autor.docx` — the author collaborator saves the profile in Word and removes the `.md`. If neither exists, note `(no profile)`. Its «Author bio» section is the base of the mini bio (4b).
-- **First chapter (the book's real voice)** — Read the `CAP1` path (Read tool). If empty, note `(no chapters available)`.
+Then Read each path it printed with the Read tool (in parts, if the block gives them). Never try to
+open a `.docx`. For a source with no path, note:
+
+- **BIBLIA** (the bible) — `(no bible)`.
+- **BRIEFING** (the editorial briefing) — `(no briefing — run /humanink:agent --briefing first)`.
+- **INFORME** (the latest reading report) — `(no reading report)`.
+- **MERCADO** (the market analysis) — `(no market analysis)`.
+- **PERFIL** (the author profile) — `(no profile)`. Its «Author bio» section is the base of the mini bio (4b).
+- **VOZ** (the book's real voice: a sample from beginning, middle and end — or the whole book if it is
+  short) — `(no manuscript)`. What it shows of the ending never goes into the copy: no spoilers.
+
+If a source says «no he podido leer», tell the author which one. If the block says «EL MANUSCRITO NO SE
+HA CARGADO» or «No hay manuscrito», say it to the author at the top of your answer, with the reason the
+block gives, and don't present the copy as written from the book's own voice.
 
 ---
 
@@ -106,6 +146,20 @@ For each comparable, apply this quick analysis:
 - Close with a thematic promise, not a plot one
 - Formula: [image or voice] + [character's emotional tension] + [promise of a reading experience]
 
+*Non-fiction (essay, manual — follow OBRA's class and where it sells):*
+- Open with the reader's problem or with the idea that changes how they see the subject, never with a character
+- Tone: clear and concrete; what the book demonstrates or teaches, with no promises it doesn't keep
+- Close with what the reader will be able to understand or do after reading it
+- Formula: [the reader's question or problem] + [the author's answer or method] + [what changes]
+- It has its own three hooks in 4a, and its own variants in 5 and 6
+
+*Memoir:*
+- It sells like a story, with real people: open with a scene or a moment of the narrator's life
+- Never add drama or facts that are not in the book
+
+*Story collections:* sell the book as a whole — what ties the pieces together — and name one or two of
+them at most.
+
 ---
 
 ## 4. MODE: blurb
@@ -114,13 +168,22 @@ Produce three versions of the back-cover blurb and the mini bio for the flap/bac
 
 ### 4a. The three blurbs
 
-Each version has a **different hook** — the same book, the same conflict, three different entry doors. The author chooses the one that best fits the tone of the cover and the publisher.
+Each version has a **different hook** — the same book, three different entry doors. The author chooses the one that best fits the tone of the cover and the publisher.
+
+**Which three hooks** (OBRA decides; write the heading and the italic line of the book's kind, in the
+report's language, and only those):
+
+| | A | B | C |
+|---|---|---|---|
+| Fiction | **Character hook** — the reader enters through the protagonist (in a story collection, through its most memorable voice) | **Situation hook** — through the tension or the world | **Dilemma hook** — through the moral question the book poses |
+| Non-fiction (essay, manual) | **Reader's problem** — through what the reader is living or asking | **Surprising idea** — through the idea or fact from the book that changes how they see the subject | **The question** — through the question the book answers |
+| Memoir | **The narrator** — through who is telling and from where | **A scene** — through one real moment from the book | **The question** — through what that life asks the reader |
 
 **Technical specifications:**
 - Length: exactly 120-150 words (no more — the back cover has limited space)
 - No spoilers (the ending doesn't exist in the blurb)
 - Third person or second person depending on the genre and the detected tone
-- Last paragraph: 1-2 closing sentences that leave the reader with an open question or an unsolvable dilemma
+- Last paragraph: 1-2 closing sentences. Fiction and memoir: an open question or an unsolvable dilemma. Non-fiction: what the reader will be able to understand or do, with no promise the book doesn't keep
 - Optional at the end: 1 genre line in italics (*For readers of [Comparable Author 1] and [Comparable Author 2]*)
 
 ```markdown
@@ -128,8 +191,8 @@ Each version has a **different hook** — the same book, the same conflict, thre
 
 ## BACK-COVER BLURB
 
-### Version A — Character hook
-*The reader enters through the protagonist. Works best when the character's arc is the main emotional engine.*
+### Version A — [hook A of the book's kind]
+*[Where the reader enters, and when this version works best]*
 
 [BLURB VERSION A — 120-150 words]
 
@@ -137,8 +200,8 @@ Each version has a **different hook** — the same book, the same conflict, thre
 
 ---
 
-### Version B — Situation hook
-*The reader enters through the tension or the world. Works best in thrillers, crime fiction, and fantasy where the setting defines the danger.*
+### Version B — [hook B]
+*[Where the reader enters, and when this version works best]*
 
 [BLURB VERSION B — 120-150 words]
 
@@ -146,8 +209,8 @@ Each version has a **different hook** — the same book, the same conflict, thre
 
 ---
 
-### Version C — Dilemma or moral question hook
-*The reader enters through the question the book poses. Works best in psychological thriller, literary fiction, and character-driven novels where moral ambiguity is the core.*
+### Version C — [hook C]
+*[Where the reader enters, and when this version works best]*
 
 [BLURB VERSION C — 120-150 words]
 
@@ -206,26 +269,29 @@ The Amazon listing is the second purchase decision point after the cover. It has
 ### Title and subtitle
 
 **Title:** [the book's title]
-**KDP subtitle** (if applicable): [a descriptive subtitle that includes the genre — e.g., "A psychological suspense novel"]
-*Note: in fiction the subtitle is optional but improves SEO if it includes the subgenre*
+**KDP subtitle** (if applicable): [fiction: a descriptive subtitle that includes the genre — e.g., "A psychological suspense novel" · non-fiction: the subject and what the reader gets · memoir: whose life and what it turns on]
+*Note: if the book already has a subtitle, keep it. In fiction it is optional but helps search if it includes the subgenre; in non-fiction it usually carries the subject the title doesn't say*
 
-### Amazon.com categories
+### The three Amazon categories (main store of the book)
 
-**Primary category:**
-[Full path on Amazon → Books › ... › ...]
+> Se eligen tres en KDP. El árbol cambia con el tiempo, la tienda y el formato: confírmalas en el
+> selector de KDP, después de poner el público y la tienda principal.
 
-**Secondary category:**
-[Full path — choose where there's less competition but a real audience]
+1. [main: the section its reader browses] — [por confirmar / leída hoy en la tienda]
+2. [subgenre or subject: narrower, closer to the book] — [...]
+3. [niche: the narrowest one that still describes the book] — [...]
 
-### BISAC codes
+### BISAC headings
 
-**Primary:** [code] — [description]
-**Secondary:** [code] — [description]
+**Primary:** [AREA / Subject / Detail] — [código leído hoy en bisg.org, or «código: míralo en la página del área, en bisg.org»]
+**Secondary:** [...] — [...]
 
 ### Backend keywords (7 phrases · maximum 50 characters each)
 
 [The 7 keyword phrases for the KDP backend field.
-Include: subgenre + tropes + mood + comparables + audience.
+Fiction: subgenre + tropes + mood + setting + audience. Non-fiction: the reader's problem + subject +
+approach + what they will be able to do + audience. Memoir: kind of life + theme + place and period.
+No other authors' names or other books' titles.
 Don't repeat words from the title. Don't use commas between words of the same phrase.]
 
 1. [keyword phrase]
@@ -237,6 +303,24 @@ Don't repeat words from the title. Don't use commas between words of the same ph
 7. [keyword phrase]
 ```
 
+**BISAC and Amazon categories: no list from memory.** These lists change, and a code written from
+memory is usually the code of something else.
+- **Never write a BISAC code or an Amazon category path from memory.**
+- BISAC headings go in words, in English (area / subject / detail), with the area OBRA asks for. Fiction
+  goes under FICTION (YOUNG ADULT FICTION or JUVENILE FICTION if that is its reader). Non-fiction
+  **never** goes under FICTION: look for the area of its class and subject (BUSINESS & ECONOMICS,
+  SELF-HELP, PSYCHOLOGY, PHILOSOPHY, HISTORY, SCIENCE, «MIND, BODY, SPIRIT», BIOGRAPHY &
+  AUTOBIOGRAPHY…).
+- A **code** only if you have read it **in this session** on that area's page at BISG
+  (`https://www.bisg.org/complete-bisac-subject-headings-list` links to them), next to that same heading,
+  and only if you have a tool that opens web pages. Otherwise «código: míralo en la página del área, en
+  bisg.org» and nothing else.
+- An Amazon path is exact only if you have read it **in this session** in that store. Otherwise describe
+  the section in words and mark it «por confirmar en el selector de KDP».
+- Tell the author how to confirm the three: in KDP, on the book's details page, set the audience and the
+  primary marketplace first and then open «Choose categories». The list it offers is the one that counts.
+- Never promise a position or a bestseller badge: you have no sales data for any category.
+
 ### 5b. HTML description for KDP
 
 The Amazon description has to work in two reads: the first (the visual hook on mobile) and the second (the full text for those who want to convince themselves). Structure in 4 blocks:
@@ -247,15 +331,15 @@ The Amazon description has to work in two reads: the first (the visual hook on m
 
 <p><b>[HOOK LINE IN CAPS OR BOLD — maximum 15 words. The only sentence visible before "Read more."]</b></p>
 
-<p>[PARAGRAPH 1: The protagonist and their world in 2-3 sentences. Present tense, active. No backstory, no context — straight to the starting situation. The voice has to sound like the book, not like a summary.]</p>
+<p>[PARAGRAPH 1: Where the reader enters, in 2-3 sentences. Fiction and memoir: the protagonist or narrator and their world, straight to the starting situation. Non-fiction: the reader's problem or question. Present tense, active, no backstory. The voice has to sound like the book, not like a summary.]</p>
 
-<p>[PARAGRAPH 2: The conflict that escalates. What happens. What's at stake. The tension rises here. 3-4 sentences. Shorter rhythm than the previous paragraph.]</p>
+<p>[PARAGRAPH 2: What grows. Fiction and memoir: the conflict that escalates and what's at stake. Non-fiction: what the book proposes or demonstrates and what it contains — only what is really in it. 3-4 sentences. Shorter rhythm than the previous paragraph.]</p>
 
-<p>[PARAGRAPH 3: The point of no return. The sentence or question that makes the reader need to know what happens. 1-2 sentences. This is the last line before the reader decides whether to buy or not.]</p>
+<p>[PARAGRAPH 3: The last line before the reader decides whether to buy, 1-2 sentences. Fiction and memoir: the point of no return, the question that makes them need to know what happens. Non-fiction: what they will be able to understand or do.]</p>
 
 <br>
 
-<p><b>A [genre] novel for readers of [Comparable Author 1] and [Comparable Author 2].</b></p>
+<p><b>[Fiction: "A [genre] novel (or story collection) for readers of [Comparable Author 1] and [Comparable Author 2]." · Non-fiction: "For [who it is for]. For readers of [Comparable Author 1] and [Comparable Author 2]." · Memoir: "A memoir for readers of …"]</b></p>
 
 <br>
 
@@ -264,7 +348,7 @@ The Amazon description has to work in two reads: the first (the visual hook on m
 
 <br>
 
-<p>If you enjoy [genre tropes: e.g., "psychological thrillers with an unreliable narrator and unexpected twists"], <b>[TITLE]</b> is your next read.</p>
+<p>If you [fiction: enjoy + genre tropes, e.g. "enjoy psychological thrillers with an unreliable narrator" · non-fiction: the reader's situation, e.g. "want to understand how… / need to…" · memoir: "are drawn to true stories about…"], <b>[TITLE]</b> is your next read.</p>
 ```
 
 ### 5c. Complete plain-text listing (for publishers and distributors)
@@ -276,8 +360,8 @@ The Amazon description has to work in two reads: the first (the visual hook on m
 
 **Title:** [...]
 **Author:** [...]
-**Genre:** [...]
-**Subgenre:** [...]
+**Genre:** [fiction: the genre · non-fiction: the class of book, e.g. essay, manual, memoir]
+**Subgenre or subject:** [...]
 **Length:** [N] words · [N] pages (6×9")
 **ISBN:** [if it exists]
 **Publication date:** [...]
@@ -293,15 +377,15 @@ bookstore, and Bowker/Nielsen listings — the one without HTML or aggressive se
 
 **Target audience:** [profile in 2 lines]
 **Comparable titles:** [list of 3]
-**Primary BISAC:** [code]
-**Amazon categories:** [paths]
+**Primary BISAC heading:** [the same one, in words; the code only if you read it today at bisg.org]
+**Amazon categories:** [the same three, with their «por confirmar»]
 ```
 
 ---
 
 ## 6. MODE: taglines
 
-Tagline = the 4-8 word sentence that summarizes the book for advertising, social media, and press materials. You need several because each channel calls for a different tone.
+Tagline = the 4-8 word sentence that summarizes the book for advertising, social media, and press materials. You need several because each channel calls for a different tone. In non-fiction it states the problem, the idea or the result the book really delivers; never a guaranteed result.
 
 ```markdown
 ---
@@ -325,11 +409,11 @@ Tagline = the 4-8 word sentence that summarizes the book for advertising, social
 ### For Amazon AMS / Meta Ads (full sentence · max. 150 characters with CTA)
 [2 options — for the ad text field on Amazon or Meta]
 
-1. [tagline with implicit CTA — e.g., "The thriller you won't be able to put down. Discover it."]
+1. [tagline with implicit CTA — e.g., fiction: "The thriller you won't be able to put down. Discover it." · non-fiction: "Why do good teams stop talking? Find out."]
 2. [tagline with implicit CTA]
 
 ### Launch hashtags (for BookTok, Instagram, Twitter)
-[8-10 hashtags. Mix: #genre + #tropes + #mood + #comparables]
+[8-10 hashtags. Mix: #genre + #tropes + #mood + #comparables — in non-fiction: #subject + #reader + #kind of book]
 
 [#hashtag1 #hashtag2 #hashtag3 ...]
 ```
@@ -340,14 +424,23 @@ Tagline = the 4-8 word sentence that summarizes the book for advertising, social
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //' | sed 's/ — .*//' || basename "$CARPETA")
-SLUG=$(echo "$TITULO" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | tr -cd '[:alnum:]-' | head -c25)
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
+[ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"
+DO_BLURB=false; DO_AMAZON=false; DO_TAGLINES=false
+echo "$ARGUMENTS" | grep -qi "\-\-blurb"    && DO_BLURB=true
+echo "$ARGUMENTS" | grep -qi "\-\-amazon"   && DO_AMAZON=true
+echo "$ARGUMENTS" | grep -qi "\-\-taglines" && DO_TAGLINES=true
+echo "$ARGUMENTS" | grep -qi "\-\-all"      && DO_BLURB=true && DO_AMAZON=true && DO_TAGLINES=true
+if ! $DO_BLURB && ! $DO_AMAZON && ! $DO_TAGLINES; then DO_BLURB=true; DO_AMAZON=true; DO_TAGLINES=true; fi
+TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //' | sed 's/ — .*//')
+[ -n "$TITULO" ] || TITULO="$(basename "$CARPETA")"
 
 if $DO_BLURB; then
   python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/blurb-contraportada.md" \
     "$CARPETA/blurb-contraportada.docx" "Blurb and bio — $TITULO"
-  [ $? -eq 0 ] && rm -f "$CARPETA/blurb-contraportada.md"   # el .md solo se borra si el Word salió
-  [ -f "$CARPETA/blurb-contraportada.docx" ] && echo "✓ Blurb: $CARPETA/blurb-contraportada.docx" || echo "✗ No se ha podido crear blurb-contraportada.docx: el texto sigue en el .md de la misma carpeta."
+  if [ $? -eq 0 ]; then rm -f "$CARPETA/blurb-contraportada.md"; echo "✓ Blurb: $CARPETA/blurb-contraportada.docx"   # el .md solo se borra si el Word salió
+  else echo "✗ No se ha podido crear blurb-contraportada.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
 fi
 
 if $DO_AMAZON; then
@@ -355,15 +448,15 @@ if $DO_AMAZON; then
   # The rest of the listing is saved in Word
   python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/ficha-amazon.md" \
     "$CARPETA/ficha-amazon.docx" "Amazon listing — $TITULO"
-  [ $? -eq 0 ] && rm -f "$CARPETA/ficha-amazon.md"   # el .md solo se borra si el Word salió
-  [ -f "$CARPETA/ficha-amazon.docx" ] && echo "✓ Amazon listing: $CARPETA/ficha-amazon.docx" || echo "✗ No se ha podido crear ficha-amazon.docx: el texto sigue en el .md de la misma carpeta."
+  if [ $? -eq 0 ]; then rm -f "$CARPETA/ficha-amazon.md"; echo "✓ Amazon listing: $CARPETA/ficha-amazon.docx"   # el .md solo se borra si el Word salió
+  else echo "✗ No se ha podido crear ficha-amazon.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
 fi
 
 if $DO_TAGLINES; then
   python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/taglines.md" \
     "$CARPETA/taglines.docx" "Taglines — $TITULO"
-  [ $? -eq 0 ] && rm -f "$CARPETA/taglines.md"   # el .md solo se borra si el Word salió
-  [ -f "$CARPETA/taglines.docx" ] && echo "✓ Taglines: $CARPETA/taglines.docx" || echo "✗ No se ha podido crear taglines.docx: el texto sigue en el .md de la misma carpeta."
+  if [ $? -eq 0 ]; then rm -f "$CARPETA/taglines.md"; echo "✓ Taglines: $CARPETA/taglines.docx"   # el .md solo se borra si el Word salió
+  else echo "✗ No se ha podido crear taglines.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
 fi
 ```
 
@@ -374,22 +467,24 @@ fi
 ```
 ✍️ **Copywriter — materials ready**
 
-**Book:** [Title] · [Author] · [Genre]
-**Sources read:** briefing · reading report · market analysis · ch. 1 (real voice)
+**Book:** [Title] · [Author] · [Genre, or class of non-fiction book]
+[Only if OBRA said FALTA: "I have taken it to be [kind and genre or subject]. If it isn't, tell me and I'll redo the texts."]
+**Sources read:** [only the ones actually read: bible · briefing · reading report · market analysis · profile · manuscript sample (real voice)]
 **Competition studied:** [N comparables analyzed]
 
 **Files generated:**
 
   📖 blurb-contraportada.docx
-     Version A (character hook): "[first sentence of A]..."
-     Version B (situation hook): "[first sentence of B]..."
-     Version C (dilemma hook):   "[first sentence of C]..."
+     Version A ([hook A of the book's kind]): "[first sentence of A]..."
+     Version B ([hook B]): "[first sentence of B]..."
+     Version C ([hook C]): "[first sentence of C]..."
      → Recommended: Version [X] — [why, in one sentence]
      Back-cover mini bio ([N] words) + flap ([N] words)
 
   🛒 ficha-amazon.docx
      HTML description ready to paste into KDP
-     7 backend keywords · [N] categories · [N] BISAC
+     7 backend keywords · 3 categories [por confirmar en KDP / leídas hoy] · [N] BISAC headings, in words
+     [If any is «por confirmar»: how to confirm them in KDP, in one line]
      Plain-text listing for distributors
 
   🏷️ taglines.docx
@@ -400,8 +495,9 @@ fi
   "[The first sentence of the recommended blurb — the one the Copywriter considers most effective]"
 
 **Warning if applicable:**
-  [If it detects that the book has an element that makes the copy difficult — ambiguous narrator,
-  non-linear structure, hybrid genre — it names it and provides the solution]
+  [If the manuscript was not loaded, or a source could not be read, say it here. If the book has an
+  element that makes the copy difficult — ambiguous narrator, non-linear structure, hybrid genre —
+  name it and give the solution]
 ```
 
 ---
@@ -413,6 +509,7 @@ At the end of each run, Claude estimates the tokens used (`tokens_in` ≈ words 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
-_AWOS_MODO=$(echo "${FLAGS:-}" | grep -oE '\-\-[a-z-]+' | head -1 || echo '--default')
-bash "$ROOT/scripts/hi-log.sh" awos-copywriter "Copywriter (12)" "${CARPETA:-$(pwd)}" "${_AWOS_MODO:---default}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
+_AWOS_MODO=$(echo "$ARGUMENTS" | grep -oE '\-\-(blurb|amazon|taglines|all)' | head -1)
+# La carpeta, vacía: hi-log.sh la saca de la orden. Con $(pwd) el uso se apuntaba a otro proyecto.
+bash "$ROOT/scripts/hi-log.sh" awos-copywriter "Copywriter (12)" "" "${_AWOS_MODO:---default}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```

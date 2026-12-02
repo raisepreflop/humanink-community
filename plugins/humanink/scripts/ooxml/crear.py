@@ -27,6 +27,7 @@ TIPOS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
+<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
 </Types>"""
 
 RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -38,7 +39,16 @@ RELS_DOC = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
+<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
 </Relationships>"""
+
+# Sin esta parte Word toma el documento por uno de Word 2007 y lo abre en «modo de compatibilidad»:
+# así le salió a Rais el manuscrito creado desde el guion (10-oct-2026). El 15 es «Word 2013 en
+# adelante», el modo de cualquier documento nuevo.
+AJUSTES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>
+</w:settings>"""
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -419,11 +429,158 @@ def crear(md, destino):
         z.writestr("_rels/.rels", RELS)
         z.writestr("word/_rels/document.xml.rels", rels)
         z.writestr("word/styles.xml", ESTILOS)
+        z.writestr("word/settings.xml", AJUSTES)
         z.writestr("word/footer1.xml", PIE)
         z.writestr("word/document.xml", documento)
         for n, spec in enumerate(graficos, start=1):
             z.writestr(f"word/charts/chart{n}.xml", grafico_xml(spec))
     return destino
+
+
+# ── MONTAR: un Word a partir de bloques ya hechos, sin pasar por Markdown ─────────────────────────
+#
+# «Construir novela» (10-oct-2026): las escenas cerradas del autor, una detrás de otra. Su prosa no es
+# Markdown: una línea que empieza por «- », «1. » o «#», o un asterisco suelto, cambiaría de sentido al
+# pasar por `markdown_a_parrafos`. Aquí cada bloque dice lo que es y su texto se escribe TAL CUAL.
+ESTILO_DE = {"h1": "Heading1", "h2": "Heading2", "h3": "Heading3", "p": None}
+SALTO_DE_PAGINA = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+
+
+def _run_de(texto, marcas="", tam=None):
+    # El orden dentro de <w:rPr> lo fija el esquema: negrita, cursiva y, al final, el tamaño.
+    props = ("<w:b/>" if "b" in marcas else "") + ("<w:i/>" if "i" in marcas else "")
+    if tam:
+        props += f'<w:sz w:val="{int(tam)}"/><w:szCs w:val="{int(tam)}"/>'
+    rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
+    return f'<w:r>{rpr}<w:t xml:space="preserve">{escape(texto)}</w:t></w:r>'
+
+
+def _marcador(nombre, ident, dentro):
+    """Un marcador de Word alrededor de `dentro`: el sitio al que salta una línea del índice."""
+    return f'<w:bookmarkStart w:id="{ident}" w:name="{escape(nombre, {chr(34): "&quot;"})}"/>{dentro}<w:bookmarkEnd w:id="{ident}"/>'
+
+
+def _indice(entradas):
+    """El índice, como lo haría Word: un campo TOC con sus líneas ya puestas.
+
+    Cada línea es un enlace al marcador de su título. Las líneas van sin número de página porque aquí
+    no se puede paginar; el campo es el de Word, así que «Actualizar campo» los pone. No se marca como
+    pendiente de actualizar: Word preguntaría al abrir el documento.
+    El campo se abre en la primera línea y se cierra en la última: si se queda abierto, Word da el
+    documento por dañado.
+    """
+    entradas = [e for e in entradas if isinstance(e, dict) and str(e.get("texto", "")).strip()]
+    if not entradas:
+        return ""
+    abrir = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z \\u </w:instrText></w:r>'
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>')
+    cerrar = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    fuera = []
+    for k, e in enumerate(entradas):
+        ancla = escape(str(e.get("ancla", "")), {chr(34): "&quot;"})
+        linea = _run_de(str(e["texto"]))
+        enlace = f'<w:hyperlink w:anchor="{ancla}" w:history="1">{linea}</w:hyperlink>' if ancla else linea
+        fuera.append('<w:p><w:pPr><w:spacing w:after="60" w:line="300" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>'
+                     f'{abrir if k == 0 else ""}{enlace}{cerrar if k == len(entradas) - 1 else ""}</w:p>')
+    return "".join(fuera)
+
+
+TIPOS_DE_BLOQUE = ("p", "h1", "h2", "h3", "titulo", "autor", "legal", "centro", "salto", "indice")
+
+
+def _parrafo_de_bloque(bloque, siguiente_id):
+    tipo = bloque.get("t", "p")
+    # Un bloque que este motor no conoce no se escribe como si fuera prosa: un índice convertido en un
+    # párrafo vacío es una novela mal construida que nadie nota.
+    if tipo not in TIPOS_DE_BLOQUE:
+        raise ValueError(f"bloque de tipo desconocido: {tipo!r}")
+    if tipo == "salto":
+        return SALTO_DE_PAGINA
+    if tipo == "indice":
+        return _indice(bloque.get("entradas") or [])
+    texto = str(bloque.get("texto", ""))
+    # La portada y la página de créditos: párrafos sueltos con su propio aspecto, sin estilo de título
+    # (un título de estilo «Título 1» saldría en el índice y abriría capítulo).
+    if tipo == "titulo":
+        return ('<w:p><w:pPr><w:spacing w:before="3600" w:after="480" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>'
+                f'{_run_de(texto, "b", 56)}</w:p>')
+    if tipo == "autor":
+        return f'<w:p><w:pPr><w:spacing w:after="240" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>{_run_de(texto, "", 32)}</w:p>'
+    if tipo == "legal":
+        return f'<w:p><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>{_run_de(texto, "", 20)}</w:p>'
+    if tipo == "centro":
+        return ('<w:p><w:pPr><w:spacing w:before="240" w:after="240"/><w:jc w:val="center"/></w:pPr>'
+                f'{_run_de(texto, "b" if bloque.get("negrita") else "")}</w:p>')
+    estilo = ESTILO_DE.get(tipo)
+    tramos = bloque.get("tramos")
+    if not tramos:
+        tramos = [[texto, ""]]
+    ppr = f'<w:pPr><w:pStyle w:val="{estilo}"/></w:pPr>' if estilo else ""
+    runs = "".join(_run_de(str(t), str(m or "")) for t, m in tramos if str(t)) or '<w:r><w:t xml:space="preserve"></w:t></w:r>'
+    if bloque.get("ancla"):
+        runs = _marcador(str(bloque["ancla"]), siguiente_id(), runs)
+    return f"<w:p>{ppr}{runs}</w:p>"
+
+
+def montar(bloques, destino):
+    """Escribe un .docx con el formato de la casa a partir de bloques.
+
+    `[{t: h1|h2|h3|p, tramos | texto, ancla?}]` para el cuerpo, y para lo que va delante de una novela:
+    `titulo`, `autor`, `legal`, `centro`, `salto` (de página) e `indice` (`entradas: [{texto, ancla}]`).
+    """
+    contador = [0]
+
+    def siguiente_id():
+        contador[0] += 1
+        return contador[0]
+
+    bloques = [b for b in bloques if isinstance(b, dict)]
+    cuerpo = "".join(_parrafo_de_bloque(b, siguiente_id) for b in bloques)
+    # Con portada, la primera página no lleva el número del pie.
+    portada = "<w:titlePg/>" if bloques and bloques[0].get("t") == "titulo" else ""
+    documento = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document {W} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'
+        f'{cuerpo}'
+        '<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="709" w:footer="709"/>'
+        f'{portada}</w:sectPr>'
+        "</w:body></w:document>"
+    )
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", TIPOS)
+        z.writestr("_rels/.rels", RELS)
+        z.writestr("word/_rels/document.xml.rels", RELS_DOC)
+        z.writestr("word/styles.xml", ESTILOS)
+        z.writestr("word/settings.xml", AJUSTES)
+        z.writestr("word/footer1.xml", PIE)
+        z.writestr("word/document.xml", documento)
+    return destino
+
+
+def main_montar(argv=None):
+    from _utf8 import salida_en_utf8
+    salida_en_utf8()
+    import json
+    p = argparse.ArgumentParser(prog="ooxml montar", description="Un .docx a partir de bloques (JSON), sin interpretar Markdown.")
+    p.add_argument("bloques", help="JSON con [{t: h1|h2|h3|p, tramos: [[texto, marcas]] | texto}]")
+    p.add_argument("salida")
+    # Quien manda portada, créditos o índice lo dice con esta opción. No cambia nada aquí: está para que un
+    # motor ANTERIOR, que no la conoce, se niegue a montar en vez de escribir esos bloques como párrafos sueltos.
+    p.add_argument("--con-portada", action="store_true", help="los bloques llevan portada, créditos o índice (titulo, autor, legal, centro, salto, indice)")
+    a = p.parse_args(argv)
+    with open(a.bloques, encoding="utf-8") as f:
+        bloques = json.load(f)
+    if isinstance(bloques, dict):
+        bloques = bloques.get("bloques", [])
+    try:
+        montar(bloques, a.salida)
+    except ValueError as e:
+        print(f"✗ {e}", file=sys.stderr)
+        return 1
+    print(a.salida)
+    return 0
 
 
 def main(argv=None):

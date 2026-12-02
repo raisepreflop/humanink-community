@@ -47,6 +47,7 @@ Then load the standard project context (style, bible, outline, author profile, p
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
 bash "$ROOT/scripts/hi-context.sh" "$CARPETA"
 ls "$CARPETA/capitulos/" 2>/dev/null | sort | head -30 || echo "(no chapters)"
 ```
@@ -218,9 +219,11 @@ Produce the complete document with all sections. Don't leave sections empty — 
 Save to Word:
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/biblia.md" "$CARPETA/biblia.docx" "Bible — [Title]"
-[ $? -eq 0 ] && rm -f "$CARPETA/biblia.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/biblia.docx" ] && echo "✓ Bible saved: $CARPETA/biblia.docx" || echo "✗ No se ha podido crear biblia.docx: el texto sigue en el .md de la misma carpeta."
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/biblia.md" "$CARPETA/biblia.docx" "Bible — [Title]"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$CARPETA/biblia.md"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$CARPETA/biblia.docx" ] && echo "✓ Bible saved: $CARPETA/biblia.docx" || echo "✗ No se ha podido crear biblia.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -344,9 +347,11 @@ Build or update `escaleta.md`. The outline is the blueprint of the novel: it doe
 Save to Word:
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/escaleta.md" "$CARPETA/escaleta.docx" "Outline — [Title]"
-[ $? -eq 0 ] && rm -f "$CARPETA/escaleta.md"   # el .md solo se borra si el Word salió
-[ -f "$CARPETA/escaleta.docx" ] && echo "✓ Outline saved: $CARPETA/escaleta.docx" || echo "✗ No se ha podido crear escaleta.docx: el texto sigue en el .md de la misma carpeta."
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/escaleta.md" "$CARPETA/escaleta.docx" "Outline — [Title]"; HECHO=$?
+[ "$HECHO" = 0 ] && rm -f "$CARPETA/escaleta.md"   # el .md solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$CARPETA/escaleta.docx" ] && echo "✓ Outline saved: $CARPETA/escaleta.docx" || echo "✗ No se ha podido crear escaleta.docx: el texto sigue en el .md de la misma carpeta."
 ```
 
 ---
@@ -481,8 +486,10 @@ A book written twice a week takes twice as long as one written five times a week
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-ls "$CARPETA/capitulos/"*.docx 2>/dev/null | wc -l
-ls "$CARPETA/"*.md 2>/dev/null
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+find "$CARPETA/capitulos" -maxdepth 1 -name '*.docx' ! -name '.*' ! -name '~*' 2>/dev/null | wc -l
+find "$CARPETA" -maxdepth 1 -name '*.md' ! -name '.*' ! -name '~*' 2>/dev/null | sort
 ```
 
 > "How many days have you been writing this book? How many chapters do you have? At this rate, when do you finish? If the answer is 'I don't know' or 'in a long time', the problem isn't time — it's that you don't have a system. Books that get finished have systems, not inspiration."
@@ -537,9 +544,11 @@ Also read `project-checkpoint.md` if it exists (silent log of what each collabor
 
 ```bash
 [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
-CAPS=$(ls "$CARPETA/capitulos/"*.docx 2>/dev/null | wc -l)
-ULTIMA_V=$(ls "$CARPETA/capitulos/"*.docx 2>/dev/null | sort -V | tail -1)
-TOTAL_CAPS=$(grep -c "^### Cap\." "$CARPETA/escaleta.md" 2>/dev/null || echo "?")
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+[ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
+CAPS=$(find "$CARPETA/capitulos" -maxdepth 1 -name '*.docx' ! -name '.*' ! -name '~*' 2>/dev/null | grep -c .)
+ULTIMA_V=$(find "$CARPETA/capitulos" -maxdepth 1 -name '*.docx' ! -name '.*' ! -name '~*' 2>/dev/null | sort -V | tail -1)
+TOTAL_CAPS=$(grep -c "^### Cap\." "$CARPETA/escaleta.md" 2>/dev/null); TOTAL_CAPS="${TOTAL_CAPS:-?}"
 echo "Chapters written: $CAPS / $TOTAL_CAPS planned"
 echo "Last chapter: $ULTIMA_V"
 ```

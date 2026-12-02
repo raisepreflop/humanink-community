@@ -71,6 +71,71 @@ class Resultado:
 
 # ─────────────────────────── 1. integridad ───────────────────────────
 
+PAQUETE = "http://schemas.openxmlformats.org/package/2006/relationships"
+REL_COMENTARIOS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
+
+
+def _paquete(ruta, raiz, r):
+    """Lo que Word exige del paquete y un XML bien formado no garantiza (10-oct-2026).
+
+    Una versión con comentarios pasó todas las comprobaciones y Word la abrió como «Documento1»: la
+    relación con la parte de comentarios estaba en un espacio de nombres que no es el del paquete. Para
+    un lector de XML el fichero estaba bien; para Word, dañado. Aquí se mira lo que él mira.
+    """
+    with zipfile.ZipFile(ruta) as z:
+        nombres = set(z.namelist())
+        ajenas = []
+        rels_doc = None
+        for n in sorted(nombres):
+            if not n.endswith(".rels"):
+                continue
+            try:
+                x = etree.fromstring(z.read(n))
+            except etree.XMLSyntaxError:
+                ajenas.append(f"{n} (ilegible)")
+                continue
+            if n == "word/_rels/document.xml.rels":
+                rels_doc = x
+            ajenas += [f"{n}: <{etree.QName(e).localname}> en {etree.QName(e).namespace}" for e in x
+                       if isinstance(e.tag, str) and e.tag != f"{{{PAQUETE}}}Relationship"]
+        r.add("relaciones del paquete", not ajenas,
+              f"Word no las reconoce como relaciones: {'; '.join(ajenas[:3])}" if ajenas else "")
+
+        # Si el documento cita comentarios, la parte tiene que viajar, estar enlazada DE VERDAD y traerlos.
+        citados = {e.get(w("id")) for e in raiz.iter() if e.tag in (w("commentReference"), w("commentRangeStart"))}
+        if citados:
+            enlazada = rels_doc is not None and any(
+                e.tag == f"{{{PAQUETE}}}Relationship" and e.get("Type") == REL_COMENTARIOS for e in rels_doc)
+            presentes = set()
+            if "word/comments.xml" in nombres:
+                try:
+                    presentes = {c.get(w("id")) for c in etree.fromstring(z.read("word/comments.xml")).iter(w("comment"))}
+                except etree.XMLSyntaxError:
+                    presentes = set()
+            falta = ("la parte de comentarios no viaja" if "word/comments.xml" not in nombres
+                     else "la parte de comentarios no está enlazada" if not enlazada
+                     else f"{len(citados - presentes)} comentarios citados no existen" if citados - presentes else "")
+            r.add("comentarios enlazados", not falta, falta)
+
+    # Un campo (un índice, un número de página) que se abre tiene que cerrarse: si no, Word da el documento
+    # por dañado. Y cada línea del índice salta a un marcador que tiene que existir (si no, es un enlace muerto).
+    hondo, roto = 0, False
+    for e in raiz.iter(w("fldChar")):
+        clase = e.get(w("fldCharType"))
+        hondo += 1 if clase == "begin" else -1 if clase == "end" else 0
+        roto = roto or hondo < 0
+    r.add("campos bien cerrados", not roto and hondo == 0, "hay un campo de Word que se abre y no se cierra, o al revés" if roto or hondo else "")
+    marcadores = {e.get(w("name")) for e in raiz.iter(w("bookmarkStart"))}
+    sin_destino = sorted({e.get(w("anchor")) for e in raiz.iter(w("hyperlink")) if e.get(w("anchor")) and e.get(w("anchor")) not in marcadores})
+    r.add("enlaces con destino", not sin_destino, f"enlaces a marcadores que no existen: {', '.join(sin_destino[:4])}" if sin_destino else "", grave=False)
+
+    # <w:pPr> es lo primero de su párrafo. Aviso y no fallo: versiones anteriores de este mismo motor
+    # dejaron marcadores delante, y no se puede rechazar por ello el libro de quien ya los lleva.
+    fuera = sum(1 for p in raiz.iter(w("p")) if p.find(w("pPr")) is not None and p[0].tag != w("pPr"))
+    r.add("propiedades de párrafo en su sitio", fuera == 0,
+          f"{fuera} párrafos con algo delante de <w:pPr>" if fuera else "", grave=False)
+
+
 def integridad(ruta, r):
     try:
         with zipfile.ZipFile(ruta) as z:
@@ -89,6 +154,8 @@ def integridad(ruta, r):
         r.add("XML bien formado", False, str(e))
         return None
     r.add("XML bien formado", True)
+
+    _paquete(ruta, raiz, r)
 
     # <w:del> debe llevar <w:delText>, nunca <w:t>: Word lo abre igual pero al aceptar los
     # cambios reaparece el texto que creías borrado.
