@@ -16,7 +16,8 @@ Writing Coach (humanink-word/companion/verificacion.mjs, comprobaciones.mjs y ca
     hi-escena.py preparar  <libro|manuscrito> [3.2] [--rehacer]   qué escena, contra qué ficha, y lo que cuesta
     hi-escena.py encargo   <libro|manuscrito> [3.2] --root <ROOT> el encargo exacto del subagente
     hi-escena.py comprobar <libro|manuscrito> [3.2]               comprueba la respuesta que escribió el subagente
-    hi-escena.py cerrar    <libro|manuscrito> [3.2]               el veredicto, el Word de la verificación y el resumen
+    hi-escena.py cerrar    <libro|manuscrito> [3.2] [--cambios]   el veredicto, el Word de la verificación y el resumen
+                                                                  (con --cambios, el resumen dice que los marcará ahora)
     hi-escena.py cambios   <libro|manuscrito> [3.2]               (con el sí del autor) los cambios propuestos, marcados,
                                                                   en la versión siguiente de su manuscrito
 
@@ -70,7 +71,21 @@ TOPE_BIBLIA = 120000       # letras de la biblia que se leen; lo demás se dice 
 TOPE_CITA = 60
 INTENTOS = 2               # un encargo que falla dos veces para el comando
 ACEPTAR_DESDE = 3          # a la tercera comprobación, la respuesta vale con avisos
-TOKENS_ALTO = 50000
+# El gasto de una verificación, medido en la UAT de la 2.4.0 (2-dic-2026, libro DMVM, Opus, biblia de 1.163
+# palabras, una escena de 584): 302.765 tokens en 249 s = agente 152.498 + subagente 150.267. La estimación de antes
+# (lo leído × 1,4 + 6.000, unos 11.000) quedaba unas 27 veces por debajo: lo que pesa es lo que cuesta arrancar
+# el subagente (herramientas y contexto), que no depende de lo que lea.
+TOKENS_AGENTE = 152500
+TOKENS_SUBAGENTE = 147000      # sin su lectura: el 150.267 medido menos lo que leyó (≈3.300)
+SEGUNDOS_MEDIDOS = 249
+TOKENS_ALTO = 400000           # lo normal ronda los 300.000; el aviso de «¿la verifico?» salta con una biblia o una escena muy largas
+
+
+def coste(palabras_leidas):
+    """→ (tokens, minutos) de una verificación que lee tantas palabras (biblia + reglas + ficha + escena)."""
+    tokens = TOKENS_AGENTE + TOKENS_SUBAGENTE + palabras_leidas * 1.4
+    minutos = SEGUNDOS_MEDIDOS / 60 + palabras_leidas / 3000      # lo medido, y un poco más por cada 3.000 palabras
+    return tokens, minutos
 FIRMA = "HumanInk · verificación"
 MARCA_INDICACION = _GUION.MARCA_INDICACION
 NOMBRE_GUION = _GUION.NOMBRE_GUION
@@ -83,7 +98,19 @@ def plano(s):
 
 
 def cuenta(s):
+    """Trozos separados por espacios: para decidir si una línea es corta (un título) o una frase. Las palabras que
+    ve el autor salen de `palabras`, el recuento común."""
     return len(re.findall(r"\S+", plano(s)))
+
+
+_RECUENTO = []
+
+
+def palabras(s):
+    """Las palabras de un texto con el recuento común de HumanInk (`hi-recuento.py`): las cifras que ve el autor."""
+    if not _RECUENTO:
+        _RECUENTO.append(_modulo("hi_recuento", "hi-recuento.py"))
+    return _RECUENTO[0].palabras(s)
 
 
 def sin_acentos(s):
@@ -234,7 +261,8 @@ def _guion_de_json(g):
                          "cabecera": " · ".join(x for x in (e.get("donde"), f"{e.get('palabras')} palabras"
                                                             if e.get("palabras") else "") if x),
                          "palabras": e.get("palabras"), "campos": campos})
-        caps.append({"n": c["n"], "titulo": f"Capítulo {c['n']} · {c['titulo']}", "acto": c.get("acto"),
+        nombre = f"Capítulo {c['n']} · {c['titulo']}" if str(c["n"]).isdigit() else str(c["titulo"])   # un prólogo, sin número
+        caps.append({"n": c["n"], "titulo": nombre, "acto": c.get("acto"),
                      "linea": c.get("linea") or "", "escenas": escs})
     return {"titulo": g.get("titulo"), "secciones": secciones, "capitulos": caps}
 
@@ -272,6 +300,25 @@ def ficha_de(g, numero):
 
 def titulo_de_ficha(f):
     return " · ".join(x for x in (f["numero"], f.get("hilo"), f.get("pieza")) if x)
+
+
+def nombre_en_titulo(titulo):
+    """Lo que un título del libro dice además del número: «Escena 1.1 — La tormenta» → «La tormenta»."""
+    t = re.sub(r"^\s*(escena\s+)?\d{1,3}\.\d{1,2}\s*[·|:.\-—–―/]*\s*", "", plano(titulo), flags=re.I)
+    return t.strip()
+
+
+def _claves(s):
+    return {w for w in re.findall(r"[a-z0-9ñ]+", sin_acentos(s)) if len(w) > 2}
+
+
+def titulo_distinto(titulo_libro, ficha):
+    """True si el título que el autor puso en el libro y el de la ficha del guion no comparten ninguna palabra: lo
+    normal es que sea otra escena con el mismo número (el guion y el libro se han separado). Sin nombre en
+    alguno de los dos, no hay nada que comparar."""
+    libro, guion = _claves(nombre_en_titulo(titulo_libro)), _claves(ficha.get("pieza") or "")
+    # El hilo («A») no es palabra de título: se quita del lado del libro si va solo entre separadores.
+    return bool(libro and guion and not (libro & guion))
 
 
 def ficha_como_texto(f):
@@ -726,7 +773,7 @@ def escenas_del_manuscrito(parrafos, raros=None, apartadas=None, paginas=None, l
         actual["origen"].append({"i": p["i"], "texto": p["texto"], "huella": p.get("huella")})
     for e in out:
         e["texto"] = "\n\n".join(e["parrafos"])
-        e["palabras"] = cuenta(e["texto"])
+        e["palabras"] = palabras(e["texto"])
     return out
 
 
@@ -1491,7 +1538,7 @@ def cmd_preparar(ruta, pedido, rehacer=False):
             "biblia_recortada": recortada, "lista": lista, "heredadas": heredadas, "opiniones": opiniones,
             "preguntar": por_preguntar(lista, heredadas) if lista else None}
     _guardar_json(os.path.join(carpeta, "preparado.json"), prep)
-    tokens = (cuenta(biblia) + cuenta(reglas) + cuenta(ficha_txt) + esc["palabras"]) * 1.4 + 6000
+    tokens, minutos = coste(cuenta(biblia) + cuenta(reglas) + cuenta(ficha_txt) + esc["palabras"])
     print(f"ESCENA={numero}")
     print(f"=== VERIFICAR ESCENA {titulo_de_ficha(ficha)} ===")
     if elegida:
@@ -1540,6 +1587,11 @@ def cmd_preparar(ruta, pedido, rehacer=False):
                      "no lo es, ponlo bajo un título de capítulo o sácalo del manuscrito y vuelve a probar.")
     if len(esc["saltadas"]) > 3:
         dudas.append(f"⚠️ Y dentro de la escena hay {len(esc['saltadas']) - 3} líneas más así.")
+    if titulo_distinto(esc["titulo"], ficha):
+        dudas.append(f"⚠️ El título de la escena {numero} en tu libro («{_cita(nombre_en_titulo(esc['titulo']))}») no "
+                     f"coincide con el de su ficha en el guion («{_cita(ficha.get('pieza') or '')}»). Puede ser otra "
+                     "escena con el mismo número: si el guion y el libro se han separado, la compruebo contra la ficha "
+                     "equivocada. Confírmame que es la tuya, o cambia el título de uno de los dos.")
     if corte:
         dudas.append(corte)
     for tipo, n, t, w in detras[:3]:
@@ -1573,7 +1625,7 @@ def cmd_preparar(ruta, pedido, rehacer=False):
     if lista:
         hechas = len(heredadas) + sum(1 for i in lista if del_programa(i))
         print(f"↻  Esta ficha ya tiene su lista de {len(lista)} comprobaciones; {hechas} ya están hechas y no se pagan otra vez.")
-    print(f"⏱️  Un subagente lee la biblia, la ficha y tu escena: unos 2 a 5 minutos y unos {_miles(round(tokens, -3))} tokens.")
+    print(f"⏱️  Un subagente lee la biblia, la ficha y tu escena: unos {max(3, int(minutos))} a {int(minutos) + 2} minutos y unos {_miles(round(tokens, -4))} tokens.")
     print("No escribo ni una frase de tu libro: te digo lo que falta y, como mucho, te propongo cortes y erratas,")
     print("que solo van a tu Word si me dices que sí (en una versión nueva; la tuya no se toca).")
     if recortada or dudas or tokens > TOKENS_ALTO:
@@ -1873,7 +1925,7 @@ def informe_md(r, prep, fecha=None):
     return "\n\n".join(l) + "\n"
 
 
-def resumen_chat(rev):
+def resumen_chat(rev, con_cambios=False):
     r, prep = rev["resultado"], rev["preparado"]
     cr = r["campos_resumen"]
     l = [f"🔎 **Escena {titulo_de_ficha(prep['ficha'])}** — {r['resumen'] or 'verificada'}",
@@ -1893,8 +1945,16 @@ def resumen_chat(rev):
     if c["total"]:
         partes = [f"{c['cortar']} corte(s)" if c["cortar"] else "", f"{c['corregir']} errata(s)" if c["corregir"] else "",
                   f"{c['dato']} dato(s)" if c["dato"] else ""]
-        l.append(f"Te propongo {c['total']} cambio(s) pequeños ({', '.join(p for p in partes if p)}): no tocan tu Word "
-                 "si no me dices que sí.")
+        que = f"Te propongo {c['total']} cambio(s) pequeños ({', '.join(p for p in partes if p)})"
+        if not rev["preparado"].get("cambios_posibles"):
+            l.append(f"{que}, pero no puedo marcarlos en tu manuscrito (no es un Word, o falta el módulo lxml): "
+                     "están en el Word de la verificación, para que los hagas tú.")
+        elif con_cambios:
+            # Dijo «--cambios»: ya dijo que sí. Lo que pasa a continuación es lo que se cuenta, no una promesa de no tocar.
+            l.append(f"{que}. Como has pedido --cambios, te los marco ahora en una versión nueva de tu manuscrito: "
+                     "la tuya no se toca.")
+        else:
+            l.append(f"{que}: no tocan tu Word si no me dices que sí.")
     l.append(f"Word: {rev['word']}")
     return "\n".join(l)
 
@@ -1907,7 +1967,7 @@ def _ruta_informe(dest, numero):
     return os.path.join(carpeta, f"verificacion-escena-{numero}-{k}.docx")
 
 
-def cmd_cerrar(ruta, pedido):
+def cmd_cerrar(ruta, pedido, con_cambios=False):
     dest = destino(ruta)
     numero = _numero(dest, pedido)
     prep, error = _cargar(dest, numero)
@@ -1944,7 +2004,7 @@ def cmd_cerrar(ruta, pedido):
     while not _crear_sin_pisar(os.path.join(trabajo(dest), "revisiones", f"{numero}-{k}.json"),
                                json.dumps(rev, ensure_ascii=False, indent=2) + "\n"):
         k += 1
-    print(resumen_chat(rev))
+    print(resumen_chat(rev, con_cambios))
     print(f"CAMBIOS={len(r['cambios']) if prep.get('cambios_posibles') else 0}")
     print(f"OUT_DOCX={shlex.quote(salida)}")
     return 0
@@ -1958,7 +2018,7 @@ def _corre(args):
 def _aplicar(src, out, ints, carpeta, nombre):
     f = os.path.join(carpeta, nombre)
     _guardar_json(f, ints)
-    code, so, se = _corre([os.path.join(OOXML, "intervene.py"), src, out, "--lote", f, "--marcado", "--autor", FIRMA, "--json"])
+    code, so, se = _corre([os.path.join(OOXML, "intervene.py"), src, out, "--lote", f, "--marcado", "--activar-track", "--autor", FIRMA, "--json"])
     try:
         inf = json.loads(so[so.find("{"):so.rfind("}") + 1])
     except ValueError:
@@ -2055,7 +2115,7 @@ def main(argv):
     if orden == "comprobar":
         return cmd_comprobar(ruta, pedido)
     if orden == "cerrar":
-        return cmd_cerrar(ruta, pedido)
+        return cmd_cerrar(ruta, pedido, "--cambios" in argv)
     if orden == "cambios":
         return cmd_cambios(ruta, pedido)
     print(f"✗ No conozco «{orden}». Mira: hi-escena.py --help")

@@ -11,7 +11,7 @@ The user has indicated: $ARGUMENTS
 ## 1. The project, the book, the measures and the whole manuscript
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -29,7 +29,8 @@ python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --a /tmp/humanink/manuscrito
 echo "=== SALIDA ==="
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
 SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
-echo "El informe se escribe en: $(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-estilo-${SLUG}").md"
+# El borrador va escondido (.humanink/borradores/, « (2)» si ya hay uno): el autor solo ve el Word.
+echo "El informe se escribe en: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/informe-estilo-${SLUG}")"
 ```
 
 **What kind of book (the OBRA block) is binding.** The ten axes are the same for every book so that reports can be compared, but the genre decides what each score means: short clipped sentences are concision in a thriller and a tic in contemplative fiction; low atmosphere is a fault in horror and irrelevant in a business book. In non-fiction, read axis 5 (subtext) as *what the text implies without stating it*, axis 8 (clinical voice) as *the author's distance from the reader*, and axis 9 (atmosphere/dread) as *tone and immersion*. If the block says **FALTA**, ask its three questions before anything else and save the answer with the `guardar` command it prints; only in a background run (nobody to ask) follow its PROPUESTOS rule. Never assume a thriller.
@@ -172,13 +173,13 @@ At the very end of the report, and only there, this exact block with the overall
 
 ## 4. Save, check and convert
 
-Write the report with the Write tool to the path the SALIDA block printed (`…/informe-estilo-<slug>.md`). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. Then check and convert — one block. Replace `<ruta del .md>` with that path (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it). It draws the spider charts first. With a false quote, or with a chart missing or badly written, it does not make the Word:
+Write the report with the Write tool to the path the SALIDA block printed (a working draft in `.humanink/borradores/`, not in the author's folder). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. Then check and convert — one block. Replace `<ruta del borrador>` with that path (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it). It draws the spider charts first. With a false quote, or with a chart missing or badly written, it does not make the Word:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
-OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+OUT_MD="<ruta del borrador>"
 # 1. Las citas: cada «…» del informe tiene que estar en el libro, tal cual.
 # (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
 python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"; CITAS=$?
@@ -188,27 +189,28 @@ python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --poner; ARANAS=$?
 # Antes la comprobación y el Word iban en bloques separados y el Word salía aunque hubiera una cita
 # falsa (equipo rojo, 28-nov-2026). Ahora, con una, no hay Word.
 if [ "$CITAS" -eq 1 ] || [ "$ARANAS" -ne 0 ]; then
-  echo "✗ Sin Word todavía: arregla $OUT_MD y vuelve a pasar este bloque."
+  echo "✗ Sin Word todavía: arregla el informe (está en $OUT_MD) y vuelve a pasar este bloque."
 else
   # Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
-  OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
+  OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }
+  OUT_DOCX="$(python3 "$ROOT/scripts/hi-libre.py" word "$OUT_MD")"   # en la carpeta del autor
   python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe de estilo — $(basename "${OUT_MD%.md}" | sed -E 's/^informe-estilo-//; s/ \([0-9]+\)$//')"
   # 3. Que las arañas estén dentro del Word. Solo entonces sobra el .md (y se conserva si lo pide el
   # informe integrado con HI_CONSERVAR_MD, que lo necesita para montar el suyo).
   if python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --estilo --word "$OUT_DOCX"; then
-    echo "✓ Word ready: $OUT_DOCX"
+    echo "✓ Word listo: $OUT_DOCX"
     [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"
     bash "$ROOT/scripts/hi-log.sh" awos-estilo-informe "Style Editor (04) · informe" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
   else
     rm -f "$OUT_DOCX"   # el que acaba de hacer este bloque: así, al repetirlo, no se quedan dos
-    echo "✗ El Word no está bien. El informe está entero en $OUT_MD"
+    echo "✗ El Word no ha salido bien. El texto no se ha perdido: vuelve a pasar este bloque."
   fi
 fi
 ```
 
-- **If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it, rewrite the `.md`, and run the block again. Never deliver a report with a false quote.
-- **If the charts check finds something** (each «✗» says the line and what is wrong), fix only that in the `.md`, with the numbers of its table, and run the block again. Never remove a chart to pass the check, and never change a score you already gave.
-- **If the `.md` passes and it is the Word that is not right**, run the block once more. If it says the same again, stop and tell the author what it says and where the `.md` is (it has not been deleted).
+- **If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it, rewrite the draft, and run the block again. Never deliver a report with a false quote.
+- **If the charts check finds something** (each «✗» says the line and what is wrong), fix only that in the draft, with the numbers of its table, and run the block again. Never remove a chart to pass the check, and never change a score you already gave.
+- **If the draft passes and it is the Word that is not right**, run the block once more. If it says the same again, stop and tell the author what it says, in plain words, and that the report is not lost (never name the draft file).
 
 ---
 
@@ -216,7 +218,7 @@ fi
 
 ```
 🎨 **Informe de estilo — listo**
-Word: [the file name in the «✓ Word ready» line]
+Word: [the file name in the «✓ Word listo» line]
 
 Tu voz: [la frase del §1]
 Nota de estilo: [X,X]/10 · comparado con [autores]

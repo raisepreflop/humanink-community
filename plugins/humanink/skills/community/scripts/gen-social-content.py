@@ -71,7 +71,9 @@ if BRAND_F and Path(BRAND_F).exists():
         brand.update(bk)
     except: pass
 else:
-    bk_path = CARPETA / 'brand-kit.json'
+    # El de .humanink/ (donde lo guarda HumanInk); si no, uno viejo a la vista.
+    bk_path = next((p for p in (CARPETA / '.humanink' / 'brand-kit.json', CARPETA / 'brand-kit.json')
+                    if p.exists()), CARPETA / 'brand-kit.json')
     if bk_path.exists():
         try:
             bk = json.loads(bk_path.read_text(encoding='utf-8'))

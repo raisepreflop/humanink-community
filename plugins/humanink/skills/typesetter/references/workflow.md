@@ -19,7 +19,7 @@ Lee los argumentos, los datos del libro y los preliminares, junta el manuscrito,
 páginas finales y hace el HTML. Es una tubería sin decisiones por medio: un solo bloque.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 # Si te han dado un fichero (el Word del libro), la carpeta del libro es la suya.
@@ -36,21 +36,29 @@ if ! $DO_PDF && ! $DO_EPUB && ! $DO_ESTUDIO; then DO_PDF=true; DO_EPUB=true; DO_
 
 OUT_DIR="$CARPETA/output"
 mkdir -p "$OUT_DIR"
+# La maqueta anterior no se pisa: pasa entera a output/anteriores/<fecha y hora>/ (los Word de estudio se quedan).
+python3 "$TS/apartar_salida.py" "$OUT_DIR"
 rm -f "$OUT_DIR/.maqueta.env"   # el estado de otra maqueta no vale para esta
 echo "=== LIBRO ==="
 echo "Carpeta: $CARPETA"
 echo "Salida:  $OUT_DIR"
 
 # Datos del libro: cada uno, de la primera fuente que lo tenga.
-TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //; s/ — .*//')
+# La biblia y el perfil que valen, estén en .md o en Word y lleven el número que lleven («biblia (2).docx»).
+BIBLIA_TXT=$(bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo biblia 2>/dev/null)
+PERFIL_TXT=$(bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo perfil-autor 2>/dev/null)
+TITULO=$(printf '%s\n' "$BIBLIA_TXT" | grep -m1 . | sed 's/^# //; s/ — .*//')
 case "$TITULO" in [Bb]iblia*) TITULO="" ;; esac
-[ -n "$TITULO" ] || TITULO=$(grep -m1 "Título:" "$CARPETA/premisa.md" 2>/dev/null | sed 's/.*Título: *//; s/\*//g')
+# Los textos del autor (premisa, dedicatoria, epígrafe, agradecimientos…) se leen de su Word; si solo hay un .md viejo,
+# hi-libre.py documento le hace su Word una vez (el .md no se toca).
+TEXTO_AUTOR() { F="$(python3 "$ROOT/scripts/hi-libre.py" documento "$CARPETA" "$1")"; [ -n "$F" ] && python3 "$TS/texto_autor.py" "$F" "${@:2}"; }
+[ -n "$TITULO" ] || TITULO=$(TEXTO_AUTOR premisa | grep -m1 "Título:" | sed 's/.*Título: *//; s/\*//g')
 [ -n "$TITULO" ] || TITULO=$(python3 -X utf8 -c 'import os,re,sys; n=os.path.splitext(os.path.basename(sys.argv[1].rstrip("/")))[0]; print(re.sub(r"([-_ ]+[vbm]\d+)+$", "", n, flags=re.I).replace("_", " ").strip() or n)' "$FOLDER")
-AUTOR=$(grep -m1 "^\*\*Nombre" "$CARPETA/perfil-autor.md" 2>/dev/null | sed 's/.*\*\* *//; s/\*\*//g')
+AUTOR=$(printf '%s\n' "$PERFIL_TXT" | grep -m1 -E '^(\*\*)?Nombre' | sed 's/^[^:]*: *//; s/\*//g')
 [ -n "$AUTOR" ] || AUTOR=$(git config user.name 2>/dev/null)
 ANIO=$(date +%Y)
-ISBN=$(grep -m1 "ISBN" "$CARPETA/biblia.md" 2>/dev/null | grep -oE '[0-9-]{10,}')
-EDITORIAL=$(grep -m1 "Editorial" "$CARPETA/biblia.md" 2>/dev/null | sed 's/.*: //')
+ISBN=$(printf '%s\n' "$BIBLIA_TXT" | grep -m1 "ISBN" | grep -oE '[0-9-]{10,}')
+EDITORIAL=$(printf '%s\n' "$BIBLIA_TXT" | grep -m1 "Editorial" | sed 's/.*: //')
 echo "=== DATOS ==="
 echo "Título:    $TITULO"
 echo "Autor:     ${AUTOR:-⚠️ sin nombre}"
@@ -59,9 +67,10 @@ echo "ISBN:      ${ISBN:-—}"
 echo "Editorial: ${EDITORIAL:-—}"
 
 # Preliminares (las líneas que empiezan por # son títulos del fichero, no texto)
-DEDICATORIA=$(grep -v '^#' "$CARPETA/dedicatoria.md" 2>/dev/null | grep -v '^[[:space:]]*$' | head -3 | tr '\n' ' ' | sed 's/ *$//')
-EPIGRAFE=$(grep -v '^#' "$CARPETA/epigrafe.md" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1)
-EPIGRAFE_AUTOR=$(grep -v '^#' "$CARPETA/epigrafe.md" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^(—|–|-) *//')
+DEDICATORIA=$(TEXTO_AUTOR dedicatoria | grep -v '^#' | grep -v '^[[:space:]]*$' | head -3 | tr '\n' ' ' | sed 's/ *$//')
+EPIGRAFE_TXT="$(TEXTO_AUTOR epigrafe)"
+EPIGRAFE=$(printf '%s\n' "$EPIGRAFE_TXT" | grep -v '^#' | grep -v '^[[:space:]]*$' | head -1)
+EPIGRAFE_AUTOR=$(printf '%s\n' "$EPIGRAFE_TXT" | grep -v '^#' | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^(—|–|-) *//')
 [ "$EPIGRAFE_AUTOR" = "$EPIGRAFE" ] && EPIGRAFE_AUTOR=""
 echo "=== PRELIMINARES ==="
 echo "Dedicatoria: ${DEDICATORIA:-—}"
@@ -69,7 +78,8 @@ echo "Epígrafe:    ${EPIGRAFE:-—}"
 
 # El manuscrito: la misma regla que el resto del equipo (la última versión, o los capítulos).
 LISTA="$OUT_DIR/.capitulos.txt"
-MANUSCRITO_MD="$OUT_DIR/manuscrito-completo.md"
+# El libro junto es de trabajo: va escondido en .humanink/, nunca a la vista en output/.
+MANUSCRITO_MD="$CARPETA/.humanink/maqueta/manuscrito-completo.md"; mkdir -p "$(dirname "$MANUSCRITO_MD")"
 python3 "$ROOT/scripts/hi-manuscrito.py" "$FOLDER" --lista 2> "$LISTA.aviso" | grep -vF '(no previous chapters)' > "$LISTA"
 # Capítulos en Markdown (capitulos/cap-01-v2.md): la última versión de cada uno, en orden.
 [ -s "$LISTA" ] || python3 "$TS/assemble_manuscript.py" --lista-md "$CARPETA/capitulos" > "$LISTA"
@@ -100,19 +110,19 @@ fi
 # Páginas finales: cada una con «# », que es lo que abre página impar. Si el fichero ya trae
 # su título («# Sobre la autora»), manda el suyo.
 anadir() {
-  [ -s "$1" ] || return 0
-  printf '\n\n' >> "$MANUSCRITO_MD"
-  if head -1 "$1" | grep -q '^#'; then sed '1s/^#* */# /' "$1"; else printf '# %s\n\n' "$2"; cat "$1"; fi >> "$MANUSCRITO_MD"
+  PAG="$(TEXTO_AUTOR "$1" --pagina "$2")"
+  [ -n "$PAG" ] || return 0
+  printf '\n\n%s\n' "$PAG" >> "$MANUSCRITO_MD"
 }
-anadir "$CARPETA/agradecimientos.md" "$T_AGR"
-anadir "$CARPETA/sobre-el-autor.md" "$T_SOBRE"
-anadir "$CARPETA/otros-titulos.md" "$T_OTROS"
+anadir agradecimientos "$T_AGR"
+anadir sobre-el-autor "$T_SOBRE"
+anadir otros-titulos "$T_OTROS"
 
-PALABRAS=$(wc -w < "$MANUSCRITO_MD" | tr -d ' ')
+PALABRAS=$(python3 "$ROOT/scripts/hi-recuento.py" "$MANUSCRITO_MD" --palabras)   # el recuento común de HumanInk
 N_ARRANQUES=$(grep -c '^# ' "$MANUSCRITO_MD")
 echo ""
 PAGS=$(( (PALABRAS + 249) / 250 )); if [ "$PAGS" -le 1 ]; then PAGS="una página"; else PAGS="unas $PAGS páginas"; fi
-echo "Manuscrito: $PALABRAS palabras · $N_ARRANQUES capítulos y secciones (más el índice) · ${PAGS} antes de imponer (6×9, 11 pt)"
+echo "Manuscrito: $PALABRAS palabras · $N_ARRANQUES capítulos y secciones (más el índice) · ${PAGS} antes de imponer (cálculo aproximado, a 250 palabras por página; las de verdad salen del PDF)"
 
 # HTML maestro
 SLUG=$(python3 -X utf8 -c 'import re,sys,unicodedata as u; t=u.normalize("NFKD", sys.argv[1]).encode("ascii","ignore").decode().lower(); print((re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "libro")[:40].rstrip("-"))' "$TITULO")
@@ -145,7 +155,7 @@ Mira la salida antes de seguir:
   díselo y que repase el índice del PDF.
 - Si «Manuscrito:» cuenta muchas menos palabras de las que tiene el libro, para: algo se ha
   quedado fuera y ese PDF no vale.
-- Sin `dedicatoria.md` el libro va sin dedicatoria, y sin `sobre-el-autor.md`, sin esa página.
+- Sin dedicatoria el libro va sin ella, y sin «sobre el autor», sin esa página (el autor las tiene en Word).
   Dilo en una línea, por si las quiere.
 
 ---
@@ -159,7 +169,7 @@ Chrome. Lee **`references/imposicion.md`** si vas a tocar el CSS o si el autor d
 capítulo le abre en página par.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 [ -f "$CARPETA" ] && CARPETA="$(cd "$(dirname "$CARPETA")" && pwd)"
@@ -184,7 +194,7 @@ if $DO_ESTUDIO; then
     echo "✓ Word A4 para revisar: $ESTUDIO_OUT"
     echo "ESTUDIO_HECHO=true" >> "$OUT_DIR/.maqueta.env"
   else
-    echo "✗ No se ha podido crear el Word: el texto sigue en $MANUSCRITO_MD"
+    echo "✗ No se ha podido crear el Word A4 (el porqué está arriba). Cuando esté arreglado, vuelve a lanzar el maquetador con --studio."
   fi
 fi
 ```
@@ -211,7 +221,7 @@ El EPUB sale de **un solo Word con el libro entero** (el `<libro>-bNN.docx` del 
 Calcula `_AWOS_TOK_IN` / `_AWOS_TOK_OUT` ≈ palabras × 1,33 antes de lanzarlo.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 [ -f "$CARPETA" ] && CARPETA="$(cd "$(dirname "$CARPETA")" && pwd)"
@@ -268,6 +278,7 @@ Muestra en el chat, con los datos reales (lo que no se haya hecho, fuera):
   📱 [slug].epub            Kindle y tiendas
   📝 [el que dio el paso 2] Word A4 para revisar (si ya había uno, este lleva número y el anterior no se toca)
   🎨 styles.css             el estilo, de referencia
+  🗂️ anteriores/<fecha>/   la maqueta de antes, entera (solo si el paso 1 dijo que la apartaba)
 
 **Maqueta:** 6 × 9" · Crimson Text 11 pt · interlineado 1,4
   Medianil 0,875" · exterior 0,625" · arriba y abajo 0,875"

@@ -18,7 +18,7 @@ De dónde sale la respuesta, por este orden:
      es el MERCADO que estudia) manda antes lo que ya dijo el autor de su libro, en `obra.json`;
   2. `obra.json` en la carpeta del libro, que dejó un comando anterior. Con la ruta de UN fichero,
      la entrada de ese libro: una carpeta con dos novelas no comparte género (equipo rojo, 28-nov-2026);
-  3. la línea «Género:» de la biblia (biblia.md o biblia.docx): se usa como PROPUESTA y se dice;
+  3. la línea «Género:» de la biblia (biblia.md o biblia.docx; la del « (N)» más alto): se usa como PROPUESTA y se dice;
   4. nada: el bloque dice FALTA y trae las preguntas, que se hacen una sola vez.
 
 Uso:
@@ -387,12 +387,21 @@ SEXO = r"(?:femenino|masculino|mujer|hombre|varon|no binari|neutro|fluido|female
 LINEA_GENERO = re.compile(r"(?im)^[\W_]*(?:g[eé]nero(?: principal| del libro| de la (?:obra|novela))?|main genre|genre|tipo de (?:obra|libro))[\s*_]*[:：][\s*_]*(.+?)\s*$")
 
 
+def _biblia_vigente(carpeta):
+    """La misma regla que hi-libre.py vigente (la usan hi-context.sh y los flujos)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hi_libre", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hi-libre.py"))
+    libre = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(libre)
+    return libre.vigente(carpeta, "biblia")
+
+
 def de_la_biblia(carpeta):
-    """La línea «Género principal: …» de la biblia del coach, en .md o en .docx (el .md se borra)."""
-    for nombre in ("biblia.md", "biblia.docx"):
-        ruta = os.path.join(carpeta, nombre)
-        if not os.path.isfile(ruta):
-            continue
+    """La línea «Género principal: …» de la biblia del coach, en .md o en .docx (el .md se borra). Una biblia
+    nueva no pisa la anterior: se guarda como «biblia (2)», «biblia (3)»…, y vale la del número más alto."""
+    ruta = _biblia_vigente(carpeta)
+    for ruta in ([ruta] if ruta else []):
+        nombre = os.path.basename(ruta)
         try:
             texto = _texto_docx(ruta) if nombre.endswith(".docx") else open(ruta, encoding="utf-8").read()
         except Exception:

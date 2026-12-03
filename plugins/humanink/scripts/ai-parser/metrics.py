@@ -198,6 +198,43 @@ def overall_ai_score(
     return round(score * 100, 1)
 
 
+def _textstat_listo() -> bool:
+    """True solo si textstat puede calcular SIN descargar nada: necesita el diccionario cmudict de NLTK ya en
+    el disco. textstat, si no lo encuentra, lo descarga él solo (896 KB, sin avisar) y sin red se cae."""
+    if textstat is None:
+        return False
+    try:
+        import nltk
+        nltk.data.find("corpora/cmudict")
+        return True
+    except Exception:
+        return False
+
+
+_VOCAL = re.compile(r"[aeiouáéíóúüAEIOUÁÉÍÓÚÜ]+")
+
+
+def _silabas(palabra: str) -> int:
+    """Sílabas aproximadas: grupos de vocales seguidas (un diptongo cuenta una). Basta para el Flesch."""
+    return max(1, len(_VOCAL.findall(palabra)))
+
+
+def _flesch(text: str) -> float:
+    """Índice de Flesch. Con textstat si ya puede calcular sin red; si no, con un método propio (misma fórmula,
+    sílabas por grupos de vocales) y se dice en una frase. Nunca descarga nada."""
+    if _textstat_listo():
+        return textstat.flesch_reading_ease(text)
+    palabras = re.findall(r"[^\W\d_]+", text)
+    frases = [f for f in re.split(r"[.!?…]+", text) if re.search(r"\w", f)]
+    if not palabras or not frases:
+        return 0.0
+    print("ℹ️ Para la legibilidad (Flesch) uso un cálculo propio, porque aquí no hay el diccionario que usa la "
+          "otra herramienta y no descargo nada: la cifra puede variar unos puntos; el resto del análisis es el mismo.",
+          file=sys.stderr)
+    sil = sum(_silabas(w) for w in palabras)
+    return 206.835 - 1.015 * (len(palabras) / len(frases)) - 84.6 * (sil / len(palabras))
+
+
 def analyze(text: str, pattern_hits: list[dict]) -> TextMetrics:
     words = _tokenize_words(text)
     sentences = _split_sentences(text)
@@ -211,11 +248,7 @@ def analyze(text: str, pattern_hits: list[dict]) -> TextMetrics:
     perp = approx_perplexity(words)
     pattern_s = compute_ai_pattern_score(pattern_hits, len(words))
 
-    if textstat is not None:
-        flesch = textstat.flesch_reading_ease(text)
-    else:
-        flesch = 0.0
-        print("ℹ️ Sin el módulo textstat no calculo la legibilidad (Flesch); el resto del análisis sale completo.", file=sys.stderr)
+    flesch = _flesch(text)
 
     ai_score = overall_ai_score(ld, ttr, burst, para_sim, pattern_s, perp)
 

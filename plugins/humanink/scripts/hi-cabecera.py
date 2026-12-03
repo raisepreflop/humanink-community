@@ -4,13 +4,13 @@
     python3 scripts/hi-cabecera.py [carpeta]
 
 Se imprime al principio de cada colaborador. Dónde va importa tanto como qué dice: se cuelga del
-bloque bash que TODOS los skills ejecutan ya (el que guarda `$ARGUMENTS` en /tmp/humanink/args), y
+bloque bash que TODOS los skills ejecutan ya (el que guarda `$ARGUMENTS` en /tmp/humanink/args-$PPID), y
 no de un bloque propio. Cada bloque ```bash cuesta un turno del modelo sobre todo el contexto, y el
 coste es contexto × turnos: un encabezado con bloque propio se pagaría en cada invocación de cada
 colaborador, todos los días. Así sale gratis.
 
-Nunca falla ni entorpece: si no hay proyecto declarado, no imprime nada y el colaborador sigue como
-si no existiera. Un encabezado que rompe un comando es peor que no tener encabezado.
+Nunca falla ni entorpece: si no hay proyecto declarado, lo mira en la carpeta (la dada o la de trabajo); si
+tampoco hay un libro ahí, no imprime nada y el colaborador sigue como si no existiera. Un encabezado que rompe un comando es peor que no tener encabezado.
 """
 import json
 import os
@@ -52,13 +52,18 @@ def proyecto_de(carpeta):
 
 def pasada_pendiente(ruta):
     """Qué toca según el plan de reescritura, si lo hay."""
-    plan = leer_json(os.path.join(ruta, "plan.json"))
+    # El plan vive en .humanink/ desde la Club 2.4.1; uno viejo (o del Studio) puede estar a la vista: el más nuevo.
+    hay = [x for x in (os.path.join(ruta, ".humanink", "plan.json"), os.path.join(ruta, "plan.json")) if os.path.isfile(x)]
+    plan = leer_json(max(hay, key=os.path.getmtime)) if hay else None
     if not isinstance(plan, dict):
         return None
-    pasadas = plan.get("pasadas") or plan.get("passes") or []
+    # El plan de verdad va por áreas (areas[].pasadas, con n y título); los viejos, una lista plana.
+    pasadas = [x for a in plan.get("areas") or [] if isinstance(a, dict) for x in a.get("pasadas") or []]
+    pasadas = pasadas or plan.get("pasadas") or plan.get("passes") or []
+    pasadas = [p for p in pasadas if isinstance(p, dict)]
     for i, p in enumerate(pasadas, 1):
-        if isinstance(p, dict) and p.get("estado") not in ("hecha", "done", "completada"):
-            return f"pasada {i}/{len(pasadas)}: {p.get('nombre') or p.get('name') or '—'}"
+        if p.get("estado") not in ("hecha", "done", "completada", "saltada"):
+            return f"pasada {p.get('n') or i}/{len(pasadas)}: {p.get('titulo') or p.get('nombre') or p.get('name') or '—'}"
     return f"plan completo ({len(pasadas)} pasadas)" if pasadas else None
 
 
@@ -70,10 +75,32 @@ def ultima_version(ruta):
     return None
 
 
+def desde_la_carpeta(carpeta):
+    """Sin proyecto declarado: la carpeta del libro (la dada o la de trabajo), mirada tal cual está. Era el
+    caso que callaba: nada declara el proyecto salvo el skill `projects`, y los skills llaman a esta cabecera
+    sin carpeta. La carpeta propia no engaña (es la del comando); solo se calla si no hay libro en ella."""
+    ruta = os.path.realpath(os.path.expanduser(carpeta or os.getcwd()))
+    if ruta in ("/", os.path.realpath(os.path.expanduser("~"))) or not os.path.isdir(ruta):
+        return ""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from inventario import inventariar
+    inv = inventariar(ruta)
+    m = inv.get("manuscrito")
+    if not m:
+        return ""
+    partes = [f"{miles(m['palabras'])} palabras"]
+    if (inv.get("versiones") or 0) > 1:
+        partes.append(f"{inv['versiones']} versiones")
+    pasada = pasada_pendiente(ruta)
+    if pasada:
+        partes.append(pasada)
+    return f"▸ {os.path.basename(ruta)} · " + " · ".join(partes)
+
+
 def cabecera(carpeta=None):
     p = proyecto_de(carpeta)
     if not p:
-        return ""
+        return desde_la_carpeta(carpeta)
     ruta = p.get("ruta", "")
     # El nombre en clave manda sobre el título: es lo que se usa mientras se escribe.
     nombre = p.get("clave") or p.get("nombre") or os.path.basename(ruta)

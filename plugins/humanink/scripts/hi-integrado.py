@@ -73,6 +73,7 @@ SIN_NOTAS = ("el que hay no trae las notas de tu manuscrito en los diez ejes, y 
 # Donde se apartan los .md cuando el Word ya está: la carpeta del autor queda con sus Word y nada más
 # (Rais: a los clientes, solo Word). Se siguen buscando aquí para no rehacer lo que ya está.
 APARTADOS = os.path.join(".humanink", "informes-md")
+BORRADORES = os.path.join(".humanink", "borradores")
 # El Word que había antes de rehacerlo con sus gráficos: el autor puede haberlo anotado. No va al lado del
 # libro: otros colaboradores toman de ahí el último «informe-lectura-*.docx».
 ANTERIORES = os.path.join(".humanink", "word-anteriores")
@@ -141,14 +142,33 @@ def referencia(ruta, desde=0):
     return max(marcas + [desde or 0]), fs
 
 
-def _candidatos(dest, patron):
-    """Los de ese informe y ese libro, el más reciente primero: «….md» y los « (2).md», « (3).md»."""
+def _candidatos(dest, patron, otros=()):
+    """Los de ese informe y ese libro, el más reciente primero: «….md» y los « (2).md», « (3).md».
+
+    Mira en la carpeta del libro, en los apartados y en los borradores escondidos: el autor solo ve el Word, y
+    el texto de trabajo se escribe en .humanink/borradores/ (Club 2.4.1, 2-dic-2026). `otros`: más nombres que
+    valen, como expresiones regulares sobre el nombre del fichero sin « (N)» ni «.md»."""
     out = []
-    for base in (dest, os.path.join(dest, APARTADOS)):
+    for base in (dest, os.path.join(dest, APARTADOS), os.path.join(dest, BORRADORES)):
         base = glob.escape(base)
         out += glob.glob(os.path.join(base, patron))
         out += [f for f in glob.glob(os.path.join(base, patron[:-3] + " (*).md")) if re.search(r" \([0-9]+\)\.md$", f)]
+        if otros:
+            for f in glob.glob(os.path.join(base, "*.md")):
+                n = re.sub(r"( \([0-9]+\))?\.md$", "", os.path.basename(f))
+                if any(re.fullmatch(o, n) for o in otros):
+                    out.append(f)
     return sorted(set(out), key=os.path.getmtime, reverse=True)
+
+
+def _nombres_lectura(ruta, slug):
+    """Cómo llama el lector profesional a su informe: «informe-lectura-<libro>-v<N>», con el libro sacado del
+    nombre del manuscrito sin su versión («Mi Novela-v03.docx» → «mi-novela»), o con el nombre corto."""
+    libros = {slug}
+    if os.path.isfile(ruta):
+        lb = _modulo("libros", os.path.join("ooxml", "libros.py"))
+        libros.add(lb.carpeta_de_libro(lb.libro_de(ruta)))
+    return tuple(rf"informe-lectura-{re.escape(n)}(-v[0-9]+)?" for n in libros)
 
 
 def _word_de(dest, md):
@@ -173,7 +193,8 @@ def estado(ruta, desde=0):
         fila = {"clave": clave, "nombre": nombre, "skill": skill, "hecho": False, "md": None, "word": None,
                 "viejo": None, "nota": None, "resumen": "", "graficos": 0, "aranas": 0, "que": que,
                 "arreglar": [], "sin_notas": None}
-        for md in _candidatos(dest, patron.format(slug=glob.escape(slug))):
+        otros = _nombres_lectura(ruta, slug) if clave == "lectura" else ()
+        for md in _candidatos(dest, patron.format(slug=glob.escape(slug)), otros):
             word = _word_de(dest, md)
             if os.path.getmtime(md) > ref and os.path.exists(word) and os.path.getmtime(word) > ref:
                 texto = _leer(md)
@@ -208,17 +229,26 @@ def palabras_del_libro(fs):
     return sum(_MAN.palabras(_MAN.texto(f)) for f in fs)
 
 
-def calculo(palabras, cuantos):
-    """Tiempo, tokens y páginas, a ojo. Calibrado con el Diagnóstico de Writing Coach (12-oct-2026:
+# El de mercado no lee el libro entero: lee una muestra de este tamaño. Tiene que ser la misma que pide el
+# flujo del analista (`hi-manuscrito.py ... --muestra 8000` en skills/analyst/references/workflow.md).
+MUESTRA_MERCADO = 8000
+
+
+def calculo(palabras, cuantos, muestras=0):
+    """Tiempo, tokens y lecturas, a ojo. Calibrado con el Diagnóstico de Writing Coach (12-oct-2026:
     72.043 palabras, cinco informes y el plan en una hora larga). Cada informe lee el libro entero por
     tramos de unos 15.000 tokens, y en cada paso vuelve a cargar todo lo leído: eso es casi todo el
-    consumo, no lo que escribe."""
-    libro = palabras * 1.4
-    tramos = max(1, math.ceil(libro / 15000))
-    por_informe = libro * (tramos / 2 + 6) + 25000
+    consumo, no lo que escribe. De los `cuantos` que faltan, `muestras` (el de mercado) leen solo una
+    muestra de MUESTRA_MERCADO palabras, no el libro entero (2-dic-2026, Club 2.4.1)."""
+    def por_informe(pal):
+        libro = pal * 1.4
+        return libro * (max(1, math.ceil(libro / 15000)) / 2 + 6) + 25000
+    enteras = cuantos - muestras
+    muestra = min(palabras, MUESTRA_MERCADO)
     minutos = cuantos * (8 + 8 * palabras / 72000)
-    return {"tokens": por_informe * cuantos, "minutos": max(65, 5 * round(minutos / 5)) if cuantos else 0,
-            "lecturas": cuantos, "palabras_leidas": palabras * cuantos}
+    return {"tokens": por_informe(palabras) * enteras + por_informe(muestra) * muestras,
+            "minutos": max(65, 5 * round(minutos / 5)) if cuantos else 0,
+            "lecturas": enteras, "muestras": muestras, "palabras_leidas": palabras * enteras + muestra * muestras}
 
 
 def _millones(t):
@@ -237,7 +267,7 @@ def cmd_aviso(ruta, desde):
     pal = palabras_del_libro(e["ficheros"])
     faltan = [f for f in e["informes"] if not f["hecho"]]
     hechos = [f for f in e["informes"] if f["hecho"]]
-    c = calculo(pal, len(faltan))
+    c = calculo(pal, len(faltan), sum(1 for f in faltan if f["clave"] == "mercado"))
     nombres = ", ".join(os.path.basename(f) for f in e["ficheros"][:3]) + (" …" if len(e["ficheros"]) > 3 else "")
     print("=== ANTES DE EMPEZAR: EL INFORME INTEGRADO ===")
     print(f"Libro: {nombres} ({_miles(pal)} palabras), tal como está guardado. El manuscrito no se toca.")
@@ -254,10 +284,17 @@ def cmd_aviso(ruta, desde):
               "(unos minutos; no se vuelve a leer el libro).")
         return 0
     print(f"Tiempo: más de una hora. Para un libro de este tamaño, unos {c['minutos']} minutos; puede alargarse.")
-    print("Extensión: cerca de 100 páginas en el Word que los junta, y además el Word de cada informe por separado.")
-    print(f"Consumo de tokens: alto. El libro se lee entero {c['lecturas']} {'vez' if c['lecturas'] == 1 else 'veces'} "
-          f"({_miles(c['palabras_leidas'])} palabras en total) y cada paso vuelve a cargar lo leído: "
-          f"unos {_millones(c['tokens'])} millones de tokens. Es una estimación gruesa.")
+    print("Extensión: un Word largo que junta los cinco informes enteros (no se ha medido en páginas), y además "
+          "el Word de cada informe por separado.")
+    n = c["lecturas"]
+    if n:
+        lee = f"El libro se lee entero {n} {'vez' if n == 1 else 'veces'}"
+    else:
+        lee = "No se lee el libro entero"
+    if c["muestras"]:
+        lee += (f"{',' if n else ':'} y el de mercado lee una muestra de unas {_miles(MUESTRA_MERCADO)} palabras")
+    print(f"Consumo de tokens: alto. {lee} ({_miles(c['palabras_leidas'])} palabras en total) y cada paso vuelve "
+          f"a cargar lo leído: unos {_millones(c['tokens'])} millones de tokens. Es una estimación gruesa.")
     if pal > _MAN.LIBRO_GRANDE:
         print("⚠️ Tu libro es muy largo: puede que no quepa entero en cada uno de los informes, y alguno puede "
               "quedarse a medias.")
@@ -336,7 +373,7 @@ def _frontmatter(root, skill):
 
 def cmd_encargo_sintesis(ruta, desde):
     """La síntesis la escribe otro subagente, con el contexto limpio: leer los cinco informes enteros
-    (cerca de 100 páginas) en la conversación principal la encarecería en cada paso que queda."""
+    (un documento largo) en la conversación principal la encarecería en cada paso que queda."""
     e = estado(ruta, desde)
     hechos = [f for f in e["informes"] if f["hecho"]]
     if len(hechos) < 2:
@@ -402,7 +439,7 @@ te va a contestar. Si te falta algo imprescindible, dilo en tu respuesta final y
 4. Lee el manuscrito entero, por los tramos que te diga el script, sin saltarte ninguno. Cada cita
    «…» se copia del libro tal cual.
 5. Escribe el informe donde te diga el bloque de salida y pasa su bloque de Word hasta que diga
-   «✓ Word ready». Si te para (una cita que no está en el libro, un gráfico mal escrito, una nota que
+   «✓ Word listo». Si te para (una cita que no está en el libro, un gráfico mal escrito, una nota que
    falta), arregla solo eso en el .md y vuelve a pasarlo. Nunca toques el manuscrito.{aranas}
 6. Tu respuesta final son solo tres líneas: la ruta del .md, la ruta del Word y la nota.""")
     return 0
@@ -492,7 +529,8 @@ def montar(ruta, sintesis="", desde=0):
 
 
 def _paginas(md):
-    n = max(1, round(len(md.split()) / 450))
+    """Las páginas del informe, a 450 palabras por página, con el recuento común (`hi-recuento.py`)."""
+    n = max(1, round(_modulo("hi_recuento", "hi-recuento.py").palabras(md) / 450))
     return "una página" if n == 1 else f"unas {n} páginas"
 
 
@@ -518,7 +556,11 @@ def cmd_montar(ruta, sintesis_f, desde):
     # Como los demás informes: el número más alto + 1, sin rellenar huecos.
     base = _modulo("hi_libre", "hi-libre.py").libre(os.path.join(e["carpeta"], f"informe-integrado-{e['slug']}"),
                                                      (".md", ".docx"))
-    salida, word = base + ".md", base + ".docx"
+    # El .md es de trabajo: se monta ya escondido (donde «recoger» los aparta), y el Word va a la carpeta
+    # del autor. Antes se escribía al lado del Word y se apartaba después: el autor lo veía un momento.
+    escondida = os.path.join(e["carpeta"], APARTADOS)
+    os.makedirs(escondida, exist_ok=True)
+    salida, word = os.path.join(escondida, os.path.basename(base) + ".md"), base + ".docx"
     with open(salida, "w", encoding="utf-8") as h:
         h.write(md)
     hechos = sum(f["hecho"] for f in e["informes"])

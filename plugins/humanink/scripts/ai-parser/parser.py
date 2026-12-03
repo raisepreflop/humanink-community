@@ -16,6 +16,16 @@ import sys
 from pathlib import Path
 
 
+def recuento():
+    """El recuento común de palabras y de párrafos de HumanInk (scripts/hi-recuento.py)."""
+    import importlib.util
+    ruta = Path(__file__).resolve().parent.parent / "hi-recuento.py"
+    spec = importlib.util.spec_from_file_location("hi_recuento", ruta)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def load_text(filepath: str) -> str:
     path = Path(filepath)
     if not path.exists():
@@ -24,13 +34,8 @@ def load_text(filepath: str) -> str:
 
     suffix = path.suffix.lower()
     if suffix == ".docx":
-        try:
-            from docx import Document
-        except ImportError:
-            print("Error: instala python-docx → pip install python-docx", file=sys.stderr)
-            sys.exit(1)
-        doc = Document(filepath)
-        return "\n\n".join(p.text for p in doc.paragraphs if p.text.strip())
+        # Con el lector del propio plugin (no pide python-docx): cambios aceptados, tablas e imágenes marcadas.
+        return recuento().texto_de(filepath)
 
     if suffix in (".txt", ".md"):
         return path.read_text(encoding="utf-8")
@@ -124,11 +129,15 @@ def main():
     text = load_text(args.file)
     style_instructions = load_style(args.style)
 
-    print(f"  {len(text.split())} palabras cargadas", file=sys.stderr)
+    print(f"  {recuento().palabras(text)} palabras cargadas", file=sys.stderr)
 
     # Análisis estadístico
     pattern_hits = scan_text(text)
     metrics = analyze(text, pattern_hits)
+    # Palabras y párrafos del informe: los del recuento común (los párrafos, como los cuenta el motor), no los
+    # de la puntuación de IA, que cuenta tokens de dos letras y bloques de más de 20 caracteres.
+    metrics = metrics._replace(word_count=recuento().palabras(text),
+                               paragraph_count=recuento().parrafos(args.file))
     fragments = extract_paragraph_fragments(text, pattern_hits)
 
     print(f"  Score AI: {metrics.overall_ai_score}/100", file=sys.stderr)

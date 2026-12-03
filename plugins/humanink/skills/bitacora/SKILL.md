@@ -13,7 +13,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.0-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.1-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**
@@ -44,10 +44,10 @@ El usuario ha indicado: $ARGUMENTS
 ## Ejecución
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > /tmp/humanink/args
+mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > "/tmp/humanink/args-$PPID"
 # La bitácora y el plan viven en la carpeta del libro, aunque pidan un capítulo o un Word suelto.
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
@@ -57,39 +57,49 @@ _HI="${CLAUDE_PLUGIN_ROOT:-$HOME/.humanink}"; [ -d "$_HI/scripts" ] || _HI="$HOM
 python3 "$_HI/scripts/hi-cabecera.py" 2>/dev/null || true
 
 echo "Carpeta del libro: $DEST"
+# La bitácora y el plan son memoria de HumanInk, no ficheros del autor: viven en .humanink/ (salvo que el proyecto
+# ya los tuviera a la vista). El autor solo recibe el informe en Word.
+BITACORA_MD="$(python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" bitacora.md)"
+PLAN_JSON="$(python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" plan.json)"
+echo "La bitácora (memoria interna): $BITACORA_MD"
 echo "=== BITÁCORA ACTUAL ==="
-cat "$DEST/bitacora.md" 2>/dev/null || echo "(no existe todavía)"
+cat "$BITACORA_MD" 2>/dev/null || echo "(no existe todavía)"
 echo "=== PLAN ==="
-cat "$DEST/plan.json" 2>/dev/null || echo "(no hay plan)"
+cat "$PLAN_JSON" 2>/dev/null || echo "(no hay plan)"
 echo "=== BUILDS ==="
 python3 "$ROOT/scripts/ooxml/comparar.py" --serie "$DEST" 2>/dev/null | head -50
 ```
 
-Con eso delante, actualiza `bitacora.md` en la **carpeta del libro** (la que sale arriba). Si ya
-existe, **solo con Edit, añadiendo**: nunca la vuelvas a escribir entera con Write, porque puede
-llevar notas del autor. Solo si arriba sale «(no existe todavía)» la creas con Write. Al terminar:
+Con eso delante, actualiza la bitácora en la ruta de «La bitácora (memoria interna)» que sale
+arriba: es un fichero de trabajo de HumanInk, escondido, que el autor no ve. Si ya existe, **solo con
+Edit, añadiendo**: nunca la vuelvas a escribir entera con Write, porque puede llevar notas del
+autor. Solo si arriba sale «(no existe todavía)» la creas con Write. Al terminar:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
-if echo "$FLAGS" | grep -qi -- "--informe"; then
+BITACORA_MD="$(python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" bitacora.md)"
+if echo "$FLAGS" | grep -qi -- "--informe" && [ ! -f "$BITACORA_MD" ]; then
+  echo "✗ Todavía no hay bitácora de este libro: no hay nada que pasar a Word. Primero hay que apuntar algo en ella (paso de arriba) y vuelve a pedir el informe."
+elif echo "$FLAGS" | grep -qi -- "--informe"; then
   # Un Word anterior puede llevar anotaciones del autor: no se pisa, sale con el primer nombre libre.
-  INFORME="$DEST/bitacora.docx"; N=2
-  while [ -e "$INFORME" ]; do INFORME="$DEST/bitacora ($N).docx"; N=$((N+1)); done
-  if python3 "$ROOT/scripts/md2docx.py" "$DEST/bitacora.md" "$INFORME" "Bitácora de la reescritura" && [ -f "$INFORME" ]; then
-    echo "Informe en Word: $INFORME"
+  # El texto se prepara en un borrador escondido (copia de la bitácora); el autor solo recibe el Word.
+  BORRADOR="$(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/bitacora")"
+  if cp "$BITACORA_MD" "$BORRADOR" && bash "$ROOT/scripts/hi-a-word.sh" "$BORRADOR" "Bitácora de la reescritura"; then
+    :
   else
-    echo "✗ No ha salido el informe en Word. La bitácora está en $DEST/bitacora.md"
+    echo "✗ No ha salido el informe en Word. La bitácora sigue guardada: se puede volver a pedir."
   fi
 fi
 bash "$ROOT/scripts/hi-log.sh" awos-bitacora "Bitacora de la reescritura" "$DEST" "${MODE:---estado}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```
 
-Con `--informe`, dile al autor la ruta del Word que sale. Si ya había un `bitacora.docx`, el nuevo
-se llama `bitacora (2).docx`, `bitacora (3).docx`…: los anteriores se quedan como estaban.
+Con `--informe`, dile al autor el nombre del Word que sale («✓ Listo: …»). Si sale «Todavía no hay bitácora», díselo tal cual: primero hay que apuntar algo en ella. Si ya había un Word de la bitácora, el nuevo
+se llama «bitacora (2)», «bitacora (3)»…: los anteriores se quedan como estaban. Al autor no le hables de ficheros
+internos ni de rutas escondidas: solo del Word.
 
 ## Cómo se escribe cada parte
 

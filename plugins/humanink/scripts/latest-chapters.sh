@@ -116,15 +116,40 @@ if [ -n "$builds" ]; then
   exit 0
 fi
 
-# ── Ninguna convención reconocida: avisar fuerte, nunca seguir en silencio ──
+# ── Ninguna convención reconocida ──
+# Lo que HumanInk (o el propio autor) guarda junto al libro no es el libro: la biblia, el estilo, el perfil, los
+# análisis, los informes… Quitado eso, las copias y los ficheros de bloqueo, si queda UN solo Word en la carpeta
+# del libro, es el manuscrito: el autor que tiene «La casa.docx» y nada más no tiene que renombrarlo para que se lea.
+# Si quedan dos o más, no se elige: se avisa fuerte. Si no queda ninguno, es un proyecto nuevo.
+DE_HUMANINK='^(biblia|bible|escaleta|outline|estilo|style|perfil-autor|query-letter|briefing-editorial|ficha-cinematografica|ficha-amazon|blurb-contraportada|estrategia-contenidos|taglines|bitacora|bitácora|sinopsis|synopsis|premisa|premise|dedicatoria|plan-reescritura|registro-reescritura)( *\([0-9]+\))?\.docx$|^(analisis|análisis|optimizacion|optimización|informe|diagnostico|diagnóstico|plan-reescritura|registro-reescritura)-'
+sin_humanink() {
+  grep -Ev '/~\$|/\.|/entregables/|/informes/|/deliverables/|/output/' \
+  | grep -Eiv ' cop(ia|y)|/cop(ia|y) (de|of) |\([0-9]+\)\.docx$' \
+  | grep -Eiv "$INCONFUNDIBLE" \
+  | while IFS= read -r f; do
+      n=$(basename "$f" | tr '[:upper:]' '[:lower:]')
+      printf '%s\n' "$n" | grep -Eq "$DE_HUMANINK" || printf '%s\n' "$f"
+    done
+}
+candidatos=$(los_docx | grep -Ev '^\./[^/]+/' | sin_humanink | con_carpeta)
+cuantos=$(printf '%s' "$candidatos" | grep -c .)
+# Sin ninguno arriba, lo que haya en una subcarpeta (capítulos sin número, por ejemplo) no se toma, pero se dice.
+if [ "$cuantos" = 0 ]; then
+  candidatos=$(los_docx | grep -E '^\./[^/]+/' | sin_humanink | con_carpeta)
+  [ -n "$candidatos" ] && cuantos=2
+fi
+if [ "$cuantos" = 1 ]; then
+  printf '%s\n' "$candidatos"
+  echo "ℹ️  Tomo «$(basename "$candidatos")» como el manuscrito: es el único Word del libro en la carpeta." >&2
+  exit 0
+fi
 echo "(no previous chapters)"
-alt=$(los_docx | grep -Ev '/~\$|/\.' | head -5 | con_carpeta)
-if [ -n "$alt" ]; then
-  echo "⚠️  ATENCIÓN: hay .docx en el proyecto pero no siguen ninguna convención reconocida:" >&2
-  printf '%s\n' "$alt" | sed 's/^/     /' >&2
+if [ "$cuantos" -gt 1 ]; then
+  echo "⚠️  ATENCIÓN: hay Word en el proyecto y no sé cuál es el manuscrito:" >&2
+  printf '%s\n' "$candidatos" | head -8 | sed 's/^/     /' >&2
   echo "     EL MANUSCRITO NO SE HA CARGADO. Díselo al autor antes de escribir una sola línea." >&2
-  echo "     Recomiéndale numerarlo por versión: <MiNovela>-m01-v01.docx, -m01-v02.docx… (el manuscrito" >&2
-  echo "     entero en cada fichero, numerado ascendente en cada intervención)." >&2
+  echo "     Pregúntale cuál es, o recomiéndale numerarlo por versión: <MiNovela>-m01-v01.docx, -m01-v02.docx…" >&2
+  echo "     (el manuscrito entero en cada fichero, numerado ascendente en cada intervención)." >&2
 else
   echo "⚠️  No hay manuscrito en '$CARPETA' — proyecto nuevo, o la ruta es otra." >&2
 fi

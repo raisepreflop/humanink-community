@@ -9,25 +9,35 @@ El usuario ha indicado: $ARGUMENTS
 ## 1. Cargar todo — un bloque, un turno
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > /tmp/humanink/args
+mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > "/tmp/humanink/args-$PPID"
 # Con un capítulo, o con la carpeta de los capítulos, el libro es la carpeta que los contiene.
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 # El plan va en la carpeta del libro, también si te han dado la ruta de un fichero (equipo rojo, 28-nov-2026).
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
 echo "Carpeta del plan: $DEST"
 mkdir -p "$DEST/.reescritura/informes"
-if [ -f "$DEST/plan.json" ]; then
+# El plan es memoria de HumanInk, no un fichero del autor: va en .humanink/ (salvo que el Studio ya lo dejara a la vista).
+PLAN_JSON="$(python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" plan.json)"
+# El texto del plan se escribe en un borrador escondido; el autor solo recibe el Word.
+BORRADOR_DEL_PLAN="$(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/plan-reescritura")"
+echo "Aquí va el plan (máquina): $PLAN_JSON"
+echo "Aquí va el texto del plan (borrador): $BORRADOR_DEL_PLAN"
+if [ -f "$PLAN_JSON" ]; then
   # plan.json guarda por dónde van las pasadas: antes de que otro plan lo sustituya, copia.
-  COPIA="$DEST/.reescritura/plan-anterior-$(cksum < "$DEST/plan.json" | cut -d' ' -f1).json"
-  cp "$DEST/plan.json" "$COPIA" && echo "⚠️ YA HAY UN PLAN en esta carpeta (plan.json). Copia guardada en $COPIA" \
-    || echo "⚠️ YA HAY UN PLAN en esta carpeta (plan.json) y no he podido copiarlo: no escribas encima."
+  COPIA="$DEST/.reescritura/plan-anterior-$(cksum < "$PLAN_JSON" | cut -d' ' -f1).json"
+  cp "$PLAN_JSON" "$COPIA" && echo "⚠️ YA HAY UN PLAN en esta carpeta. Copia guardada en $COPIA" \
+    || echo "⚠️ YA HAY UN PLAN en esta carpeta y no he podido copiarlo: no escribas encima."
 fi
 
-echo "=== DOCUMENTOS DEL PROYECTO ==="
-bash "$ROOT/scripts/hi-context.sh" "$CARPETA"
+echo "=== LO QUE EL AUTOR YA TIENE ESCRITO (solo lo que hay: para planificar no hace falta nada más) ==="
+# Con --solo se lee cada documento si existe y, si no, no se dice nada: que falte la guía de estilo, la escaleta, la lista de
+# palabras prohibidas o el canon no es un fallo del plan, y el autor no tiene por qué enterarse (equipo rojo, UAT 2.4.0).
+for DOC in biblia perfil-autor; do
+  TEXTO_DOC="$(bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo "$DOC")" && { echo "--- $DOC ---"; echo "$TEXTO_DOC"; }
+done
 python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
 
 echo "=== INFORMES EDITORIALES DISPONIBLES ==="
@@ -44,14 +54,18 @@ informes() {
       ("$DEST"/.humanink/informes-md/*) echo "  (integrado) $f" ;;
       (*)
         case "$(basename "$f")" in
-          (plan-reescritura*|estilo.md|estilo.docx|.*|'~$'*) ;;
+          (plan-reescritura*|estilo.md|estilo.docx|'estilo ('[0-9]*').md'|'estilo ('[0-9]*').docx'|.*|'~$'*) ;;
           (*[Ii]nforme*|*[Rr]eport*|*[Aa]nalisis*|*[Bb]eta*|*[Ll]ectura*|*[Ee]ditor*|*[Ee]stilo*)
             if [ "${f##*.}" != docx ]; then
               echo "  $f"
             else
               T="$DEST/.reescritura/informes/$(basename "${f%.docx}").txt"
-              python3 "$ROOT/scripts/md2docx.py" --read "$f" < /dev/null > "$T" 2>/dev/null && echo "  $T" \
-                || echo "  ⚠️ NO HE PODIDO LEER $f"
+              # Lo que diga el conversor se queda: si falla, el autor ve por qué y no solo «no he podido».
+              if ERR_INFORME="$(python3 "$ROOT/scripts/md2docx.py" --read "$f" < /dev/null 2>&1 > "$T")"; then
+                echo "  $T"
+              else
+                echo "  ⚠️ NO HE PODIDO LEER $f"; [ -n "$ERR_INFORME" ] && echo "     $(printf '%s' "$ERR_INFORME" | tail -1)"
+              fi
             fi ;;
         esac
         ;;
@@ -77,7 +91,15 @@ if [ "${HI_MODE:-}" = chapters ]; then
   python3 "$ROOT/scripts/hi-manuscrito.py" "$LIBRO" --medir
 elif [ -n "${HI_SOURCE:-}" ]; then
   # --sin-guardar: comparado consigo mismo solo mide; sin esto deja una carpeta telemetria/ en el libro.
-  python3 "$ROOT/scripts/ooxml/comparar.py" "$HI_SOURCE" "$HI_SOURCE" --sin-guardar 2>/dev/null | head -20
+  # Los errores no se tiran: si la medición falla, las cifras de más abajo no valen y hay que decirlo.
+  ERR_MEDIDA="$(mktemp)"
+  MEDIDA="$(python3 "$ROOT/scripts/ooxml/comparar.py" "$HI_SOURCE" "$HI_SOURCE" --sin-guardar 2> "$ERR_MEDIDA")"; MEDIDA_COD=$?
+  printf '%s\n' "$MEDIDA" | head -20
+  if [ "$MEDIDA_COD" -ne 0 ] || grep -qiE 'traceback|error|✗' "$ERR_MEDIDA"; then
+    echo "⚠️ LA MEDICIÓN HA FALLADO (código $MEDIDA_COD): estas cifras no son fiables. Dilo en el plan y no las uses como valor operativo."
+    tail -5 "$ERR_MEDIDA"
+  fi
+  rm -f "$ERR_MEDIDA"
 fi
 
 echo "=== EL TEXTO ENTERO (para leerlo con Read) ==="
@@ -107,6 +129,9 @@ mapa lo hace el script con los títulos de capítulo, los separadores («* * *»
 del guion de escenas; tú no lo rehaces ni lo corriges. Si el mapa avisa de algo (un libro sin
 capítulos o sin separadores), dilo en el plan: las escenas serán tan buenas como esas marcas.
 
+**Con `MAPA=1` el script del mapa se ha caído** (no es un aviso sobre el libro): copia al autor lo que haya
+impreso encima, planifica por capítulos y dilo en el plan. Con `MAPA=0`, hay escenas.
+
 **Con `MAPA=2` no hay escenas.** Mira qué pone al lado:
 - **CAPÍTULOS:** el plan es por capítulos, como siempre.
 - **SIN WORD y «NO HAY MANUSCRITO que leer»:** no planifiques. Díselo al autor y pídele el libro. Si el
@@ -123,16 +148,18 @@ Siempre que no haya escenas, en el `plan.json` no va `"escenas"`.
 - **Una versión posterior** a la que te dio: pregúntale desde cuál se planifica antes de seguir.
 - **Un informe que no he podido leer:** nómbralo; no cuenta como diagnóstico.
 - **Un capítulo sin medir** (o «EL TOTAL NO ES EL DEL LIBRO ENTERO»): esas cifras no son las del libro.
-- **Ya hay un plan:** antes de escribir el nuevo, dile que sustituye a `plan.json` (queda la copia) y que
+- **Ya hay un plan:** antes de escribir el nuevo, dile que sustituye al plan anterior (queda una copia) y que
   las pasadas empiezan de cero. Si no se ha podido copiar, no lo escribas.
 
 **Qué libro es: manda el bloque OBRA.** Dice si es ficción o no ficción, qué género o qué clase de
 ensayo, y de dónde sale. Con él se leen los valles, el ritmo y el presupuesto de palabras. Si dice
 **FALTA**, sus tres preguntas van en la tanda del §3 y la respuesta se guarda con la orden
-`guardar` que imprime. En no ficción las pasadas se leen como en el MODO ENSAYO del editor: tesis
+`guardar` que imprime (solo si hay informes: sin ellos no se pregunta nada, ver más abajo). En no ficción las pasadas se leen como en el MODO ENSAYO del editor: tesis
 en vez de trama, capítulo-argumento en vez de escena, ejemplos y datos en vez de descripciones.
 
-Si no hay ningún informe (o ninguno se ha podido leer), dilo y para:
+**Primero, lo que para el plan; después, las preguntas.** Si no hay ningún informe (o ninguno se ha podido
+leer), dilo y para ahí, **sin hacer antes ninguna pregunta** (ni el género, ni las zonas intocables, ni nada
+del §3): preguntar y luego parar es gastarle al autor la paciencia para nada.
 > "Para planificar necesito al menos un diagnóstico. Ejecuta `/humanink:editor` y
 > `/humanink:reader` sobre el manuscrito y vuelve. Con los dos basta para empezar."
 
@@ -255,14 +282,20 @@ tanda no hay puerta. Escríbelo en el plan como pregunta concreta, no como "revi
 
 ## 7. Escribir el plan.json y el Word
 
-`plan.json` es el estado de máquina que leerán `pasada` y `bitacora`. Escríbelo con Write en la
-**Carpeta del plan** que dijo el primer bloque, igual que `plan-reescritura.md` (en `"genero"`, lo
-que dice el bloque OBRA, tal cual; en `"preferencias"`, lo que contestó el autor en el §3; con
-`MAPA=2`, sin `"escenas"`):
+`plan.json` es el estado de máquina que leerán `pasada` y `bitacora`: memoria interna, el autor no lo ve.
+Escríbelo con Write en la ruta que dijo el primer bloque («Aquí va el plan (máquina)»), y el texto del plan
+(los apartados de más abajo, en Markdown) en la que dijo como «borrador»: está escondido y de ahí sale el Word.
+**Nunca escribas el plan ni su texto en la carpeta del autor.** En `"genero"` va lo que dice el bloque OBRA,
+tal cual; en `"preferencias"`, lo que contestó el autor en el §3; con `MAPA=2`, sin `"escenas"`.
+
+**Solo los campos del ejemplo.** No inventes ninguno (nada de `objetivo_tramo_actual` ni parecidos): el Studio
+y las pasadas leen estos y se saltan los demás. Si te falta dónde poner algo, va en el texto del plan, no en
+el JSON. El plan nuevo sale **sin aprobar** (`"aprobado": false`): lo aprueba el autor (ver el §8).
 
 ```json
 {
   "libro": "…", "autor": "…", "fecha": "YYYY-MM-DD",
+  "aprobado": false, "fecha_aprobado": null,
   "manuscrito_base": "MiLibro-m01-v01.docx",
   "objetivo_palabras": 95000, "palabras_actuales": 58900,
   "genero": "thriller conspirativo",
@@ -300,38 +333,34 @@ que dice el bloque OBRA, tal cual; en `"preferencias"`, lo que contestó el auto
 }
 ```
 
-Luego, en un solo bloque, se comprueba el plan contra el mapa y sale el documento para leer:
+Luego, en un solo bloque, se comprueba el plan contra el mapa y sale el documento para leer. Sustituye
+`<ruta del borrador>` por la que dijo el primer bloque:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 # Cada bloque es un shell nuevo: sin esto $CARPETA estaba vacía y el Word se buscaba en «/» (equipo rojo, 28-nov-2026).
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
-python3 "$ROOT/scripts/hi-mapa-escenas.py" comprobar "$DEST"; PLAN_OK=$?
+# con-plan: el mapa solo busca plan.json a la vista; el plan, escondido, sale un momento mientras comprueba.
+python3 "$ROOT/scripts/hi-plan.py" con-plan "$DEST" -- python3 "$ROOT/scripts/hi-mapa-escenas.py" comprobar "$DEST"; PLAN_OK=$?
 if [ "$PLAN_OK" -eq 1 ]; then
-  echo "✗ Sin Word todavía: arregla en plan.json lo que dice arriba y vuelve a pasar este bloque."
+  echo "✗ Sin Word todavía: arregla en el plan lo que dice arriba y vuelve a pasar este bloque."
 else
-  # El Word de un plan anterior no se pisa: el nuevo toma el primer nombre libre.
-  W="$DEST/plan-reescritura.docx"; n=2
-  while [ -e "$W" ]; do W="$DEST/plan-reescritura ($n).docx"; n=$((n + 1)); done
-  # ✓ solo si el conversor ha acabado bien. El .md solo se borra entonces, y no con --conservar.
-  if python3 "$ROOT/scripts/md2docx.py" "$DEST/plan-reescritura.md" "$W" "Plan de reescritura" && [ -f "$W" ]; then
-    [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$DEST/plan-reescritura.md"
-    echo "✓ $W"
-  else
-    echo "✗ No se ha podido crear el Word del plan: el plan sigue en plan-reescritura.md, en la misma carpeta."
-  fi
+  # El Word de un plan anterior no se pisa: el nuevo toma el primer nombre libre, y el borrador se borra si el Word sale.
+  bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador>" "Plan de reescritura"
   bash "$ROOT/scripts/hi-log.sh" awos-planificador "Planificador de reescritura" "$DEST" "plan" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 fi
 ```
 
 - `PLAN_OK=1`: el plan habla de una escena que no existe o pide algo que su tanda no puede hacer. El
-  bloque dice cada cosa. Arréglala en `plan.json` (y en el `.md`, si cambia lo que cuenta) y vuelve a
+  bloque dice cada cosa. Arréglala en el plan (y en el borrador, si cambia lo que cuenta) y vuelve a
   pasar el bloque. No cambies el mapa para que cuadre.
 - `PLAN_OK=3`: es un plan por capítulos (sin `"escenas"`): vale tal cual.
-- El Word del plan es el que sale detrás del «✓»: si ya había uno, el nuevo lleva «(2)», «(3)»… Nombra ese.
+- El Word del plan es el que sale detrás del «✓ Listo»: si ya había uno, el nuevo lleva «(2)», «(3)»… Nombra ese.
+  Si el Word no sale, el texto sigue en el borrador escondido: vuelve a pasar el bloque, y al autor dile solo que el
+  Word no ha salido, sin nombrarle ficheros internos.
 
 Estructura del Word:
 
@@ -366,8 +395,30 @@ Empieza por: `/humanink:fase0 [carpeta]`  (mecánica, sin decisiones creativas)
 Luego, una a una: `/humanink:pasada [carpeta]`. Cada cambio irá marcado en tu Word con el nombre de
 su escena («Pasada 1 · Escena 3.2»): lo aceptas o lo rechazas escena a escena.
 
-Plan: [el Word del «✓»] · Estado: plan.json
+Plan: [el Word del «✓»]
+Cuando lo hayas leído, dime si lo apruebas: entero, o quitando las pasadas que no quieras.
 ```
+
+**Aprobar el plan.** Mientras el autor no diga que sí, el plan sale «sin aprobar» y ninguna pasada se ejecuta. Cuando
+conteste en el chat que lo aprueba (todo, o quitando alguna pasada), y solo entonces, apruébalo:
+
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
+DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
+# QUITA: los números de las pasadas que el autor NO quiere (por ejemplo "3,7"); vacío si las quiere todas.
+QUITA=""
+if [ -n "$QUITA" ]; then
+  python3 "$ROOT/scripts/hi-plan.py" aprobar "$DEST" --quita "$QUITA"
+else
+  python3 "$ROOT/scripts/hi-plan.py" aprobar "$DEST"
+fi
+```
+
+Si solo quiere dar por buena una pasada (la que va a hacer ahora), añade `--pasada N` al final. Nunca lo aprueba el modelo por
+su cuenta, ni por «lo normal»: sin su sí no hay aprobación.
 
 ## Reglas
 

@@ -20,7 +20,7 @@ Chequeos sobre un capítulo:
 Modos adicionales:
   --voz                          ledger de huella de voz (.awos/voz-ledger.csv) + deriva
   --checkpoint COLAB "ACCIÓN" [ARTEFACTO]
-                                 appendea fila al project-checkpoint.md del proyecto
+                                 appendea fila al project-checkpoint.md del proyecto (en .humanink/)
                                  verificando en disco el artefacto (patrón Write→ls→Yes)
 
 Uso:
@@ -407,7 +407,12 @@ def checkpoint(args: list[str], quiet: bool) -> None:
         p = Path(artefacto).expanduser()
         verificado = "sí" if p.exists() and (p.is_dir() or p.stat().st_size > 0) else "NO"
 
+    # Memoria de HumanInk, no del autor: escondida en .humanink/ (Club 2.4.1). Un proyecto viejo que ya lo tiene a
+    # la vista sigue con el suyo, para no partir el registro en dos.
     cp = root / "project-checkpoint.md"
+    if not cp.exists():
+        cp = root / ".humanink" / "project-checkpoint.md"
+        cp.parent.mkdir(parents=True, exist_ok=True)
     nuevo = not cp.exists()
     with cp.open("a", encoding="utf-8") as f:
         if nuevo:

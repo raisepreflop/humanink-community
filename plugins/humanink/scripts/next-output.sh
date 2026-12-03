@@ -83,7 +83,10 @@ fi
 [ "$HAY" = 3 ] || falla "No he podido leer los capítulos y no sé dónde va la versión siguiente."
 
 # ── El libro entero en cada fichero (también si hay una carpeta de capítulos sin capítulos: manda lo que se lee) ──
-CURRENT=$(bash "$ROOT/latest-chapters.sh" "$CARPETA" 2>/dev/null | grep -vF '(no previous chapters)' | tail -1)
+# Si toma un Word sin versión porque es el único, el autor tiene que saber cuál ha tomado: esa línea sí pasa.
+AVISOS=$(mktemp 2>/dev/null || echo "/tmp/hi-next-output-$$")
+CURRENT=$(bash "$ROOT/latest-chapters.sh" "$CARPETA" 2>"$AVISOS" | grep -vF '(no previous chapters)' | tail -1)
+grep -F 'como el manuscrito' "$AVISOS" >&2; rm -f "$AVISOS"
 [ -n "$CURRENT" ] && siguiente_a "$CURRENT"
 
 # ── Proyecto nuevo: el primer capítulo, si ya hay una carpeta para ellos; si no, la numeración recomendada ──

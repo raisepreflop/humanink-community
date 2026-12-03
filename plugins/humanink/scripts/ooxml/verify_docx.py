@@ -75,6 +75,12 @@ PAQUETE = "http://schemas.openxmlformats.org/package/2006/relationships"
 REL_COMENTARIOS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
 
 
+def _enlaces_rotos(raiz):
+    """Los marcadores a los que salta algún enlace del documento y que no existen."""
+    marcadores = {e.get(w("name")) for e in raiz.iter(w("bookmarkStart"))}
+    return {e.get(w("anchor")) for e in raiz.iter(w("hyperlink")) if e.get(w("anchor")) and e.get(w("anchor")) not in marcadores}
+
+
 def _paquete(ruta, raiz, r):
     """Lo que Word exige del paquete y un XML bien formado no garantiza (10-oct-2026).
 
@@ -125,9 +131,20 @@ def _paquete(ruta, raiz, r):
         hondo += 1 if clase == "begin" else -1 if clase == "end" else 0
         roto = roto or hondo < 0
     r.add("campos bien cerrados", not roto and hondo == 0, "hay un campo de Word que se abre y no se cierra, o al revés" if roto or hondo else "")
-    marcadores = {e.get(w("name")) for e in raiz.iter(w("bookmarkStart"))}
-    sin_destino = sorted({e.get(w("anchor")) for e in raiz.iter(w("hyperlink")) if e.get(w("anchor")) and e.get(w("anchor")) not in marcadores})
-    r.add("enlaces con destino", not sin_destino, f"enlaces a marcadores que no existen: {', '.join(sin_destino[:4])}" if sin_destino else "", grave=False)
+    sin_destino = _enlaces_rotos(raiz)
+    # Los que ya estaban rotos en el original no son cosa nuestra: el autor veía un ⚠ por los enlaces del
+    # índice de Word (_Toc…) que traía su libro (prueba de la 2.4.0, 3-dic-2026). Con --base, solo los nuevos.
+    base = getattr(r, "base_path", None)
+    heredados = set()
+    if base and sin_destino:
+        try:
+            heredados = sin_destino & _enlaces_rotos(D.leer_xml(base))
+        except (OSError, KeyError, zipfile.BadZipFile, etree.XMLSyntaxError):
+            pass                                 # la base ilegible ya la denuncia la preservación
+    nuevos = sorted(sin_destino - heredados)
+    r.add("enlaces con destino", not nuevos,
+          f"enlaces a marcadores que no existen: {', '.join(nuevos[:4])}" if nuevos
+          else f"{len(heredados)} enlaces rotos que ya venían así en el original" if heredados else "", grave=False)
 
     # <w:pPr> es lo primero de su párrafo. Aviso y no fallo: versiones anteriores de este mismo motor
     # dejaron marcadores delante, y no se puede rechazar por ello el libro de quien ya los lleva.

@@ -11,7 +11,7 @@ The user has indicated: $ARGUMENTS
 ## 1. Parse mode and folder
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -39,24 +39,26 @@ ls "$CARPETA"
 ## 2. Read all project documents
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 echo "=== BIBLE ==="
-cat "$CARPETA/biblia.md" 2>/dev/null || echo "(no bible)"
+bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo biblia || echo "(no bible)"
 
+# La sinopsis y la premisa son del autor y están en Word; si solo hay un .md viejo, se le hace su Word una vez (el .md no se toca).
+LEER_DOC() { F="$(python3 "$ROOT/scripts/hi-libre.py" documento "$CARPETA" "$1")"; [ -n "$F" ] && python3 "$ROOT/scripts/md2docx.py" --read "$F"; }
 echo "=== SYNOPSIS ==="
-cat "$CARPETA/sinopsis.md" 2>/dev/null || cat "$CARPETA/synopsis.md" 2>/dev/null || echo "(no synopsis)"
+LEER_DOC sinopsis || LEER_DOC synopsis || echo "(no synopsis)"
 
 echo "=== PREMISE ==="
-cat "$CARPETA/premisa.md" 2>/dev/null || echo "(no premise)"
+LEER_DOC premisa || echo "(no premise)"
 
 echo "=== AUTHOR PROFILE ==="
-cat "$CARPETA/perfil-autor.md" 2>/dev/null || echo "(no profile)"
+bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo perfil-autor || echo "(no profile)"
 
 echo "=== STYLE ==="
-cat "$CARPETA/estilo.md" 2>/dev/null | head -60 || echo "(no style guide)"
+{ bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo estilo || echo "(no style guide)"; } | head -60
 
 echo "=== MARKET ANALYSIS ==="
 ANALISIS=$(find "$CARPETA" -maxdepth 1 \( -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' -o -name 'analisis-*.md' \) ! -name '.*' ! -name '~*' 2>/dev/null | python3 "$ROOT/scripts/hi-libre.py" vigentes | sort | head -3)
@@ -171,16 +173,29 @@ Sincerely,
 
 Generate the complete query letter, ready to copy and send.
 
-Save to Word:
+First, where it goes. It never overwrites a `query-letter.docx` that is already there (the author may
+have edited it): if one exists, the new one is saved as `query-letter (2)`, `query-letter (3)`…
+
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/query-letter.md" "$CARPETA/query-letter.docx" "Query Letter — $TITULO"; HECHO=$?
-[ "$HECHO" = 0 ] && rm -f "$CARPETA/query-letter.md"   # el .md solo se borra si el Word salió
-[ "$HECHO" = 0 ] && [ -f "$CARPETA/query-letter.docx" ] && echo "✓ Query Letter: $CARPETA/query-letter.docx" || echo "✗ No se ha podido crear query-letter.docx: el texto sigue en el .md de la misma carpeta."
+echo "El texto se escribe en (borrador escondido): $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/query-letter")"
+```
+
+Write the query letter with the Write tool to **that exact path**.
+
+Then save it to Word (put in `<ruta del borrador>` the path the block above gave; if a Word with that name already exists, the
+new one gets a number and the block says its exact name: tell the author that name):
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$FOLDER"; MODO="$MODE"
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador>" "Carta a agentes — $TITULO"
 ```
 
 ---
@@ -193,8 +208,10 @@ The editorial briefing is the complete document that accompanies the manuscript 
 
 Briefing structure:
 
+**Idioma:** escribe este documento en español de España (o en la lengua en que te escriba el autor), también los títulos, las etiquetas y el pie: traduce la plantilla de abajo, que está en inglés para ti. Nada en inglés llega al autor: el bloque que hace el Word no lo deja pasar si quedan títulos en inglés o el título sin rellenar.
+
 ```markdown
-# EDITORIAL BRIEFING
+# DOSIER EDITORIAL
 
 **Title:** [Final title]
 **Author:** [Name / Pen name]
@@ -376,7 +393,7 @@ Include everything that gives the author weight for this specific book:]
 ### Platform and community
 
 [The author's platform is a commercial argument for the publisher.
-Extract the data from `perfil-autor.md` and complete with what's known.]
+Extract the data from the author profile (`perfil-autor`) and complete with what's known.]
 
 | Network / Channel | Followers / Subscribers | Estimated engagement | Relevance to the book |
 |---|---|---|---|
@@ -397,20 +414,33 @@ nonexistent: say so honestly and compensate with other arguments.]
 
 ---
 
-*Briefing prepared by the Literary Agent · HumanInk v2.0*
+*Dosier preparado con el Agente literario de HumanInk*
 *Based on reader report: [report name] · [date]*
 ```
 
-Save to Word:
+First, where it goes. It never overwrites a `briefing-editorial.docx` that is already there (the author may
+have edited it): if one exists, the new one is saved as `briefing-editorial (2)`, `briefing-editorial (3)`…
+
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
-python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/briefing-editorial.md" "$CARPETA/briefing-editorial.docx" "Editorial Briefing — $TITULO"; HECHO=$?
-[ "$HECHO" = 0 ] && rm -f "$CARPETA/briefing-editorial.md"   # el .md solo se borra si el Word salió
-[ "$HECHO" = 0 ] && [ -f "$CARPETA/briefing-editorial.docx" ] && echo "✓ Editorial briefing: $CARPETA/briefing-editorial.docx" || echo "✗ No se ha podido crear briefing-editorial.docx: el texto sigue en el .md de la misma carpeta."
+echo "El texto se escribe en (borrador escondido): $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/briefing-editorial")"
+```
+
+Write the briefing with the Write tool to **that exact path**.
+
+Then save it to Word (put in `<ruta del borrador>` the path the block above gave; if a Word with that name already exists, the
+new one gets a number and the block says its exact name: tell the author that name):
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$FOLDER"; MODO="$MODE"
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador>" "Dosier editorial — $TITULO"
 ```
 
 ---
@@ -423,8 +453,10 @@ The film listing is the document that translates your novel into the language of
 
 **The 10 mandatory elements:**
 
+**Idioma:** escribe este documento en español de España (o en la lengua en que te escriba el autor), también los títulos, las etiquetas y el pie: traduce la plantilla de abajo, que está en inglés para ti. Nada en inglés llega al autor: el bloque que hace el Word no lo deja pasar si quedan títulos en inglés o el título sin rellenar.
+
 ```markdown
-# FILM LISTING — [TITLE]
+# FICHA PARA CINE Y SERIES — [TÍTULO DE LA OBRA]
 
 ---
 
@@ -591,22 +623,33 @@ Before sending, confirm that the listing:
 
 ---
 
-*Film listing prepared by the Literary Agent · HumanInk v2.0*
+*Ficha preparada con el Agente literario de HumanInk*
 *Methodological source: practical guide "Your Book Made a Movie" · Augmented Writers*
 ```
 
-Save to Word:
+First, where it goes. It never overwrites a `ficha-cinematografica.docx` that is already there (the author may
+have edited it): if one exists, the new one is saved as `ficha-cinematografica (2)`, `ficha-cinematografica (3)`…
+
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
-if $DO_FICHA; then
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/ficha-cinematografica.md" "$CARPETA/ficha-cinematografica.docx" "Film Listing — $TITULO"; HECHO=$?
-  [ "$HECHO" = 0 ] && rm -f "$CARPETA/ficha-cinematografica.md"   # el .md solo se borra si el Word salió
-  [ "$HECHO" = 0 ] && [ -f "$CARPETA/ficha-cinematografica.docx" ] && echo "✓ Film listing: $CARPETA/ficha-cinematografica.docx" || echo "✗ No se ha podido crear ficha-cinematografica.docx: el texto sigue en el .md de la misma carpeta."
-fi
+echo "El texto se escribe en (borrador escondido): $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/ficha-cinematografica")"
+```
+
+Write the film listing with the Write tool to **that exact path**.
+
+Then save it to Word (put in `<ruta del borrador>` the path the block above gave; if a Word with that name already exists, the
+new one gets a number and the block says its exact name: tell the author that name):
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$FOLDER"; MODO="$MODE"
+TITULO="${TITULO:-$(basename "$CARPETA")}"   # si lo sabes por la biblia, pon el título real del libro
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador>" "Ficha para cine y series — $TITULO"
 ```
 
 ---
@@ -657,7 +700,7 @@ Based on the book's genre and the data from the Market Analyst, select the 10-15
 ### 6b. Generate the tracking Excel
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -742,7 +785,7 @@ Before writing the rows, the Literary Agent evaluates:
 At the end of each run, Claude estimates the tokens used and records the invocation:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"

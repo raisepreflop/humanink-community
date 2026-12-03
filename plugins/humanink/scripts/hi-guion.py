@@ -62,8 +62,15 @@ _OBRA = _modulo("hi_obra", "hi-obra.py")
 TOPE_DOCUMENTO = 120000          # letras de cada documento que se leen; lo demás se dice que no se leyó
 MAX_CAPITULOS, MAX_ESCENAS = 60, 8
 MIN_PALABRAS, MAX_PALABRAS = 100, 5000
-MINUTOS_ESTRUCTURA, MINUTOS_CAPITULO = 4, 1.2
-TOKENS_ESTRUCTURA, TOKENS_CAPITULO = 27000, 6500
+# El gasto, medido en la UAT de la 2.4.0 (2-dic-2026, libro DMVM, Opus, biblia de 1.163 palabras, 20 capítulos y
+# 60 escenas = 1 subagente de estructura + 3 de fichas): 810.620 tokens en 1.133 s. Agente 170.846 + subagentes
+# 153.984 · 156.162 · 173.772 · 155.856. Lo anterior (27.000 y 6.500 por capítulo, de la prueba de Writing Coach
+# con 12.000 palabras) avisaba unas 2,4 veces por debajo: lo que pesa no es lo que se lee sino lo que cuesta
+# arrancar cada subagente (sus herramientas y su contexto), y eso es fijo.
+TOKENS_SUBAGENTE = 155000      # lo que gasta un subagente antes de leer una sola palabra del autor (+ su lectura)
+TOKENS_AGENTE_POR_SUBAGENTE = 42700   # lo que gasta el agente de la conversación por cada subagente que lanza (170.846 / 4)
+MINUTOS_SUBAGENTE = 4.7        # 1.133 s / 4 subagentes
+TOKENS_ALTO = 100000           # desde aquí, el aviso de consumo es el «ALTO»: cualquier guion lo pasa de largo
 CAPITULOS_SI_NO_SE_SABE = 30
 TANDA_ESCENAS, TANDA_CAPITULOS = 24, 8   # lo que escribe cada subagente de fichas
 INTENTOS = 2                             # una tanda que falla dos veces para el comando
@@ -373,15 +380,30 @@ def _tokens(n):
     return f"{_miles(round(n, -3))} tokens"
 
 
-def calculo(palabras_fuentes, capitulos, pendientes=None, con_estructura=True):
-    """Lo que falta por hacer: la estructura (si no está) y las fichas de los capítulos pendientes."""
+def _tandas_de(escenas_por_capitulo):
+    """Cuántas tandas salen, agrupando los capítulos igual que `tanda`."""
+    tandas, n, caps = 0, 0, 0
+    for k in escenas_por_capitulo:
+        if caps and (n + k > TANDA_ESCENAS or caps >= TANDA_CAPITULOS):
+            tandas, n, caps = tandas + 1, 0, 0
+        n, caps = n + k, caps + 1
+    return tandas + (1 if caps else 0)
+
+
+def calculo(palabras_fuentes, capitulos, pendientes=None, con_estructura=True, escenas=None):
+    """Lo que falta por hacer: la estructura (si no está) y las fichas de los capítulos pendientes. Con `escenas`
+    (las escenas de cada capítulo pendiente, si se saben: libro escrito o estructura hecha) cuenta las de verdad;
+    si no, unas tres por capítulo."""
     pendientes = capitulos if pendientes is None else pendientes
-    tandas = math.ceil(pendientes * 3 / TANDA_ESCENAS) if pendientes else 0
-    lectura = palabras_fuentes * 1.4 + 3000 + capitulos * 150    # lo que relee cada subagente
-    tokens = (int(con_estructura) + tandas) * lectura + TOKENS_CAPITULO * pendientes \
-        + (TOKENS_ESTRUCTURA if con_estructura else 0)
-    minutos = MINUTOS_ESTRUCTURA * int(con_estructura) + MINUTOS_CAPITULO * pendientes
-    return {"tandas": tandas, "tokens": tokens, "minutos": max(5, int(5 * round(minutos / 5)))}
+    if escenas:
+        tandas = _tandas_de(escenas)
+    else:
+        tandas = max(math.ceil(pendientes * 3 / TANDA_ESCENAS), math.ceil(pendientes / TANDA_CAPITULOS)) if pendientes else 0
+    lectura = palabras_fuentes * 1.4 + 3000 + capitulos * 150    # lo que lee cada subagente (y la estructura que relee)
+    subagentes = int(con_estructura) + tandas
+    tokens = subagentes * (TOKENS_SUBAGENTE + lectura + TOKENS_AGENTE_POR_SUBAGENTE)
+    minutos = MINUTOS_SUBAGENTE * subagentes
+    return {"tandas": tandas, "subagentes": subagentes, "tokens": tokens, "minutos": max(5, int(5 * round(minutos / 5)))}
 
 
 def manuscrito_real(dest):
@@ -395,8 +417,70 @@ def manuscrito_real(dest):
             and NOMBRE_GUION not in os.path.basename(f).lower()]
 
 
+def _sin_numero(titulo):
+    """«ESCENA 2.1 — El briefing» → «El briefing» (lo que el título dice además del número)."""
+    t = re.sub(r"^\s*(escena\s+)?\d{1,3}\.\d{1,2}\s*[·|:.\-—–―/]*\s*", "", titulo or "", flags=re.I)
+    return linea(t, 120)
+
+
+def libro_escrito(dest):
+    """El libro tal como está escrito, si ya hay manuscrito (2-dic-2026). Con un solo Word lee sus capítulos y sus
+    escenas con el mismo mapa que usa el plan por escenas, así que los números son los de los títulos «ESCENA N.M»
+    del libro: el guion y verificar-escena hablan de las mismas escenas. Con varios ficheros, o si no se puede leer,
+    dice solo que hay manuscrito y deja `capitulos` vacío (no se puede partir de él, pero sí avisar).
+    → None si no hay manuscrito; si lo hay {"fichero", "palabras", "capitulos": [{"id", "titulo", "escenas":
+    [{"numero", "titulo", "palabras"}]}]}."""
+    fs = manuscrito_real(dest)
+    if not fs:
+        return None
+    libro = {"fichero": fs[-1], "ficheros": len(fs), "palabras": 0, "capitulos": []}
+    if len(fs) != 1 or not fs[0].lower().endswith(".docx"):
+        return libro
+    try:
+        mapa = _modulo("hi_mapa_escenas", "hi-mapa-escenas.py")
+        with contextlib.redirect_stderr(io.StringIO()):
+            m = mapa.construir_mapa(fs[0], mapa.listado(fs[0]))
+    except Exception:                                # noqa: BLE001
+        return libro
+    por_id = {e["id"]: e for e in m["escenas"]}
+    for c in m["capitulos"]:
+        escs = [por_id[i] for i in c["escenas"] if i in por_id]
+        if not escs or str(c["titulo"]).startswith("(antes"):
+            continue                                 # lo de antes del primer capítulo no es un capítulo
+        libro["capitulos"].append({"id": c["id"], "titulo": _sin_prefijo(linea(c["titulo"], 120), "cap[ií]tulo"),
+                                   "escenas": [{"numero": e["id"], "titulo": _sin_numero(e["titulo"]),
+                                                "palabras": e["palabras"]} for e in escs]})
+    libro["palabras"] = sum(e["palabras"] for c in libro["capitulos"] for e in c["escenas"])
+    return libro
+
+
 def guiones_hechos(dest):
     return sorted(glob.glob(os.path.join(glob.escape(dest), f"*{NOMBRE_GUION}_*.docx")))
+
+
+def _aviso_del_libro(libro, previstos, hecho):
+    """Ya hay libro escrito: el guion parte de él. Antes salía solo de la biblia y, con un libro de 13 capítulos y
+    una biblia que nombraba 20, el guion tenía 20 (UAT 2.4.0, DMVM; igual en la 2.3.6)."""
+    print("MANUSCRITO=1")
+    nombre = os.path.basename(libro["fichero"])
+    caps = libro["capitulos"]
+    if not caps:
+        motivo = ("está en varios ficheros" if libro.get("ficheros", 1) > 1 else "no he podido leer sus capítulos")
+        print(f"⚠️ Ya tienes manuscrito («{nombre}»), pero {motivo}: no puedo partir de él. El guion saldrá de tu "
+              f"biblia (hasta {previstos} capítulos, que pueden no ser los de tu libro): revisa que su estructura "
+              "encaja con lo que ya has escrito. Para partir del libro, júntalo en un solo Word.")
+        return
+    escenas_libro = sum(len(c["escenas"]) for c in caps)
+    print(f"CAPITULOS_LIBRO={len(caps)}")
+    print(f"📖 Ya tienes el libro escrito: «{nombre}» tiene {len(caps)} capítulos y {escenas_libro} escenas "
+          f"({_miles(libro['palabras'])} palabras).")
+    print("   El guion parte de tu libro: sus mismos capítulos y escenas, con los números de sus títulos (así el guion")
+    print("   y «verificar escena» hablan de las mismas escenas). Tu biblia me sirve de apoyo para las fichas.")
+    if previstos != len(caps) and previstos != CAPITULOS_SI_NO_SE_SABE:
+        print(f"   Tu biblia nombra hasta el capítulo {previstos}: los que no estén en tu libro no los planifico.")
+    if hecho and len(hecho["capitulos"]) != len(caps):
+        print(f"   ⚠️ El guion que ya tienes hecho tiene {len(hecho['capitulos'])} capítulos y tu libro {len(caps)}: "
+              "salió de la biblia. Con --rehacer lo hago de nuevo partiendo del libro.")
 
 
 def cmd_aviso(ruta, rehacer=False):
@@ -432,7 +516,12 @@ def cmd_aviso(ruta, rehacer=False):
         print(f"  ⚠️ «{n}» es muy largo: leo sus primeras {_miles(TOPE_DOCUMENTO)} letras y te digo que lo demás no lo leí.")
     ok = vigente(dest)[0]
     hecho = guion_de(dest) if (ok and not rehacer) else None
+    libro = libro_escrito(dest)
+    previstos = capitulos_previstos([t for f, t in textos if f["tipo"] == "escaleta"]
+                                    + [t for f, t in textos if f["tipo"] == "biblia"])
     print()
+    if libro:
+        _aviso_del_libro(libro, previstos, hecho)
     if hecho and not tanda(hecho) and _palabra_existe(hecho.get("word")):
         print(f"✓ Ya está hecho con estos mismos documentos: «{os.path.basename(hecho['word'])}».")
         print("  Si quieres otro guion de cero, lanza el comando con --rehacer (el que tienes no se toca).")
@@ -443,7 +532,9 @@ def cmd_aviso(ruta, rehacer=False):
         fichas = hecho.get("fichas", {})
         caps = len(hecho["capitulos"])
         pendientes = sum(1 for c in hecho["capitulos"] if any(e["numero"] not in fichas for e in c["escenas"]))
-        c = calculo(total, caps, pendientes, con_estructura=False)
+        c = calculo(total, caps, pendientes, con_estructura=False,
+                    escenas=[len(c["escenas"]) for c in hecho["capitulos"]
+                             if any(e["numero"] not in fichas for e in c["escenas"])])
         print(f"↻  Ya hay trabajo hecho con estos documentos: {caps} capítulos y la ficha de {len(fichas)} de "
               f"{len(escenas(hecho))} escenas. Sigo donde se quedó (con --rehacer empiezo de cero).")
         if pendientes:
@@ -453,13 +544,16 @@ def cmd_aviso(ruta, rehacer=False):
     else:
         caps = capitulos_previstos([t for f, t in textos if f["tipo"] == "escaleta"]
                                    + [t for f, t in textos if f["tipo"] == "biblia"])
-        c = calculo(total, caps)
+        if libro and libro["capitulos"]:
+            caps = len(libro["capitulos"])           # el libro manda: la biblia puede nombrar capítulos que no existen
+        c = calculo(total, caps, escenas=[len(x["escenas"]) for x in libro["capitulos"]]
+                    if libro and libro["capitulos"] else None)
         if os.path.exists(_ruta(dest, "fuentes.json")):
             motivo = "lo pides con --rehacer" if rehacer else "tus documentos han cambiado desde la última vez"
             print(f"↻  Empiezo de cero porque {motivo}. Lo anterior queda guardado aparte; no se borra nada.")
         print(f"⏱️  Tiempo: unos {c['minutos']} minutos para unos {caps} capítulos (la estructura, y luego las fichas "
               f"en {c['tandas']} tanda(s), una detrás de otra).")
-    if c["tokens"] >= TOKENS_CAPITULO:
+    if c["tokens"] >= TOKENS_ALTO:
         print(f"🔋 Consumo de tokens ALTO: unos {_tokens(c['tokens'])}. Cada tanda de fichas vuelve a leer tu biblia "
               "entera,")
         print("   para que ninguna escena la contradiga.")
@@ -588,18 +682,18 @@ def _sin_prefijo(t, palabra):
     return re.sub(rf"^{palabra}\s+\d+(?:\.\d+)?\s*[:.·\-–—]?\s*", "", t, flags=re.I).strip()
 
 
-def leer_estructura(d):
+def leer_estructura(d, max_capitulos=MAX_CAPITULOS, max_escenas=MAX_ESCENAS):
     if not isinstance(d, dict):
         return None
     capitulos = []
-    for c in (d.get("capitulos") or [])[:MAX_CAPITULOS * 2]:
-        if len(capitulos) >= MAX_CAPITULOS:
+    for c in (d.get("capitulos") or [])[:max_capitulos * 2]:
+        if len(capitulos) >= max_capitulos:
             break
         if not isinstance(c, dict):
             continue
         n = len(capitulos) + 1
         lista_escenas = []
-        for k, e in enumerate([x for x in (c.get("escenas") or []) if isinstance(x, dict)][:MAX_ESCENAS], 1):
+        for k, e in enumerate([x for x in (c.get("escenas") or []) if isinstance(x, dict)][:max_escenas], 1):
             nombre = _sin_prefijo(linea(e.get("nombre") or e.get("titulo"), 120), "escena")
             if not nombre or HILO.match(nombre):
                 nombre = f"Escena {n}.{k}"
@@ -656,6 +750,35 @@ def mapa_md(g):
     return "\n".join(l) + "\n"
 
 
+def nombre_capitulo(c):
+    """«Capítulo 3 · La llegada»; un capítulo del libro sin número (un prólogo, un epílogo) va solo con su título."""
+    return f"Capítulo {c['n']} · {c['titulo']}" if str(c["n"]).isdigit() else str(c["titulo"])
+
+
+def _encaja_con_el_libro(e, libro):
+    """Con libro escrito, la estructura tiene sus capítulos y sus escenas. Si encaja, deja en las escenas los números
+    de los títulos del libro (los de «ESCENA N.M»). Si no, → qué corregir."""
+    caps = libro["capitulos"]
+    if len(e["capitulos"]) != len(caps):
+        return (f"Tu libro ya está escrito y tiene {len(caps)} capítulos; esta estructura tiene {len(e['capitulos'])}. "
+                f"El guion tiene que seguir tu libro: EXACTAMENTE {len(caps)} capítulos, con las escenas que ya tiene "
+                "(la biblia es solo de apoyo). Corrige el JSON y vuelve a pasarlo.")
+    mal = [f"capítulo {k} del libro: {len(c['escenas'])} escenas y la estructura trae {len(x['escenas'])}"
+           for k, (c, x) in enumerate(zip(caps, e["capitulos"]), 1) if len(c["escenas"]) != len(x["escenas"])]
+    if mal:
+        return ("Los capítulos coinciden con tu libro, pero las escenas no: " + "; ".join(mal[:6])
+                + ". Cada capítulo lleva las escenas que ya tiene escritas. Corrige el JSON y vuelve a pasarlo.")
+    for k, (c, x) in enumerate(zip(caps, e["capitulos"]), 1):
+        # El capítulo y sus escenas, con el nombre que les da el mapa del libro (el que usa verificar-escena). Un
+        # prólogo no es el capítulo 1: sus escenas no pueden llamarse «1.1» como las del capítulo 1 (equipo rojo, 2.4.1).
+        x["n"] = int(c["id"]) if str(c["id"]).isdigit() else str(c["id"])
+        if not str(c["id"]).isdigit():
+            x["titulo"] = c["titulo"] or x["titulo"]
+        for eb, ee in zip(c["escenas"], x["escenas"]):
+            ee["numero"] = str(eb["numero"])
+    return None
+
+
 def cmd_estructura(ruta, fichero=None):
     dest = destino(ruta)
     if not vigente(dest)[0]:
@@ -675,11 +798,23 @@ def cmd_estructura(ruta, fichero=None):
     if d is None:
         print("✗ Eso no es un JSON que entienda. Tiene que ser SOLO el objeto {\"titulo\": …, \"capitulos\": […]}.")
         return 1
-    e = leer_estructura(d)
+    # Con el libro escrito, manda el libro: caben sus capítulos y sus escenas aunque pasen de los topes de un guion
+    # nuevo (equipo rojo, 2.4.1: se recortaba a 8 escenas y luego se rechazaba por no cuadrar, sin salida).
+    libro = libro_escrito(dest)
+    tope_c, tope_e = MAX_CAPITULOS, MAX_ESCENAS
+    if libro and libro["capitulos"]:
+        tope_c = max(tope_c, len(libro["capitulos"]))
+        tope_e = max([tope_e] + [len(c["escenas"]) for c in libro["capitulos"]])
+    e = leer_estructura(d, tope_c, tope_e)
     if not e:
         print("✗ La estructura no tiene ningún capítulo con escenas. Cada capítulo lleva su lista «escenas».")
         return 1
     e["titulo"] = e["titulo"] or _titulo_por_defecto(dest)
+    if libro and libro["capitulos"]:
+        error = _encaja_con_el_libro(e, libro)
+        if error:
+            print(f"✗ {error}")
+            return 1
     hecho = _leer_json(_ruta(dest, "fuentes.json")) or {}
     g = {**e, "fichas": {}, "fuentes": [{"tipo": f["tipo"], "etiqueta": f["etiqueta"], "nombre": f["nombre"]}
                                          for f in hecho.get("fuentes", [])],
@@ -689,10 +824,10 @@ def cmd_estructura(ruta, fichero=None):
     total = len(escenas(g))
     print(f"✓ Estructura guardada: {len(g['capitulos'])} capítulos y {total} escenas («{g['titulo']}»).")
     recortes = []
-    if len(d.get("capitulos") or []) > MAX_CAPITULOS:
-        recortes.append(f"solo caben {MAX_CAPITULOS} capítulos")
-    if any(isinstance(c, dict) and len(c.get("escenas") or []) > MAX_ESCENAS for c in d.get("capitulos") or []):
-        recortes.append(f"cada capítulo lleva como mucho {MAX_ESCENAS} escenas")
+    if len(d.get("capitulos") or []) > tope_c:
+        recortes.append(f"solo caben {tope_c} capítulos")
+    if any(isinstance(c, dict) and len(c.get("escenas") or []) > tope_e for c in d.get("capitulos") or []):
+        recortes.append(f"cada capítulo lleva como mucho {tope_e} escenas")
     if recortes:
         print("⚠️ He recortado: " + "; ".join(recortes) + ".")
     return 0
@@ -840,6 +975,22 @@ def _campos_pedidos():
     return "\n".join(f"     - {clave}: {que}" for clave, _, que in CAMPOS)
 
 
+def _estructura_del_libro(libro):
+    """Lo que se le pide al subagente cuando el libro ya está escrito: la estructura es la del libro."""
+    l = [f"EL LIBRO YA ESTÁ ESCRITO («{os.path.basename(libro['fichero'])}»): la estructura es la de ese libro, no la que "
+         f"pida la biblia. Tiene que llevar EXACTAMENTE {len(libro['capitulos'])} capítulos, en este orden y con estas "
+         "escenas (ni una más ni una menos). La biblia solo te sirve de apoyo: para el título del libro, el encargo, "
+         "las reglas, el reparto y para entender qué cuenta cada escena. Lo que la biblia cuente más allá de estos "
+         "capítulos no se planifica. En «resumen» di qué pasa en cada escena TAL COMO YA ESTÁ ESCRITA (léela en el "
+         "manuscrito si lo necesitas), sin inventar. Pon en «palabras» las que se indican."]
+    for c in libro["capitulos"]:
+        l.append(f"   Capítulo {c['id']} («{c['titulo']}»): {len(c['escenas'])} escenas")
+        for e in c["escenas"]:
+            l.append(f"      {e['numero']}" + (f" «{e['titulo']}»" if e["titulo"] else "") + f" · {e['palabras']} palabras")
+    l.append("   Los números de las escenas son los de los títulos del libro; el guion los conserva.")
+    return "\n".join(l)
+
+
 def cmd_encargo(ruta, root):
     dest = destino(ruta)
     e = estado(dest)
@@ -871,11 +1022,17 @@ def cmd_encargo(ruta, root):
               f"   saltarte ninguno:\n{_lecturas(dest)}")
     if clave == "estructura":
         salida = _ruta(dest, "estructura.json")
+        libro = libro_escrito(dest)
+        if libro and libro["capitulos"]:
+            que_estructura = _estructura_del_libro(libro)
+        else:
+            que_estructura = (f"Propón la estructura entera del libro. Si hay escaleta, es la suya; si no, la que pida la "
+                              f"biblia (lo normal: entre 20 y 40 capítulos, de 2 a 4 escenas cada uno). Como mucho "
+                              f"{MAX_CAPITULOS} capítulos y {MAX_ESCENAS} escenas por capítulo; cada escena, entre {MIN_PALABRAS} "
+                              f"y {MAX_PALABRAS} palabras.")
         print(f"""{cabeza}
 
-2. PRIMER PASO: LOS CAPÍTULOS Y LAS ESCENAS. Propón la estructura entera del libro. Si hay escaleta, es la
-   suya; si no, la que pida la biblia (lo normal: entre 20 y 40 capítulos, de 2 a 4 escenas cada uno). Como
-   mucho {MAX_CAPITULOS} capítulos y {MAX_ESCENAS} escenas por capítulo; cada escena, entre {MIN_PALABRAS} y {MAX_PALABRAS} palabras.
+2. PRIMER PASO: LOS CAPÍTULOS Y LAS ESCENAS. {que_estructura}
    Escribe con la herramienta Write el fichero
    {salida}
    con SOLO este JSON (sin texto antes ni después):
@@ -894,7 +1051,7 @@ def cmd_encargo(ruta, root):
         return 0
     caps = e["tanda"]
     salida = _ruta(dest, f"fichas-{caps[0]['n']}-{caps[-1]['n']}.json")
-    que = "\n".join(f"   - Capítulo {c['n']} («{c['titulo']}»): escenas {', '.join(x['numero'] for x in c['escenas'])}"
+    que = "\n".join(f"   - {nombre_capitulo(c)}: escenas {', '.join(x['numero'] for x in c['escenas'])}"
                     for c in caps)
     print(f"""{cabeza}
    Y lee entero {_ruta(dest, "mapa.md")}: la estructura ya decidida (el encargo, las reglas, el reparto y todos
@@ -971,7 +1128,7 @@ def guion_md(g, fecha=None):
         if c.get("acto") and c["acto"] != acto:
             acto = c["acto"]
             l.append(f"**{acto}**")
-        l.append(f"## Capítulo {c['n']} · {c['titulo']}")
+        l.append(f"## {nombre_capitulo(c)}")
         l.append(_seguro(c.get("linea") or "[Una línea: qué pasa en este capítulo]"))
         for e in c["escenas"]:
             hilo = f"{e['hilo']} · " if e.get("hilo") else ""
@@ -1067,7 +1224,7 @@ def esqueleto_md(g, en_comentario):
                    else "Su ficha está en el guion de escenas.")
     l = []
     for c in g["capitulos"]:
-        l.append(f"# Capítulo {c['n']} · {c['titulo']}")
+        l.append(f"# {nombre_capitulo(c)}")
         for e in c["escenas"]:
             l.append(f"## {_titulo_escena(e)}")
             l.append(f"{MARCA_INDICACION} la escena {e['numero']} · {e['palabras']} palabras "
@@ -1088,7 +1245,7 @@ def notas_de_fichas(ps_textos, g):
         sec = [["Acto", c["acto"]]] if c.get("acto") else []
         if c.get("linea"):
             sec += ([None] if sec else []) + [["De qué va", c["linea"]]]
-        buscados.append((f"C-{c['n']}", f"Capítulo {c['n']} · {c['titulo']}", sec))
+        buscados.append((f"C-{c['n']}", nombre_capitulo(c), sec))
         for e in c["escenas"]:
             sec = [[f"Escena {e['numero']}", " · ".join(x for x in (f"Hilo {e['hilo']}" if e.get("hilo") else "",
                                                                      e["nombre"], f"{e['palabras']} palabras") if x)]]

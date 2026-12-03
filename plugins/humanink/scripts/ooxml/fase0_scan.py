@@ -37,9 +37,10 @@ TILDES = {
     "contesto": "contestó", "entro": "entró", "continuo": "continuó", "numero": "número",
     "ultima": "última", "ultimo": "último", "ingles": "inglés", "asi": "así",
     "aqui": "aquí", "alli": "allí", "despues": "después", "tambien": "también",
-    "quiza": "quizá", "aun": "aún", "mas": "más", "solo": "sólo",
+    "quiza": "quizá", "aun": "aún", "mas": "más",
 }
-AMBIGUAS = {"seria", "continuo", "numero", "mas", "solo", "aun", "pregunto", "miro"}
+AMBIGUAS = {"seria", "continuo", "numero", "mas", "aun", "pregunto", "miro",
+            "ingles"}                     # también el plural de «ingle» (3-dic-2026)
 
 CAP = re.compile(r"^\s*(cap[íi]tulo\s+[\wáéíóú]+|[IVXLC]+\.?|\d+\.?)\s*$", re.I)
 CORTE = re.compile(r"^\s*(\*\s*\*\s*\*|---|—{3,}|#{3,}|~{3,})\s*$")
@@ -159,7 +160,7 @@ def canon(texto, minimo=5):
         # Umbral de distancia escalado con la longitud. En un nombre de cuatro letras, distancia 2
         # es media palabra: así entraban *Jobs* y *Down* como variantes de *John*. En uno de diez
         # caben tres erratas sin que deje de ser el mismo nombre (Betelgeuse/Belegueuse).
-        tope = 1 if len(a) <= 5 else (2 if len(a) <= 8 else 3)
+        largo_a = len(a)
         familia, tipo = [(a, principales[a])], "errata"
         # Las variantes se buscan sobre TODOS los tokens, no sólo sobre los que pasan el filtro
         # de "es un nombre": una errata aparece una o dos veces, así que por definición nunca
@@ -167,6 +168,10 @@ def canon(texto, minimo=5):
         for b, nb in cuenta.items():
             if b == a or b in vistos or medio_frase.get(b, 0) < 1:
                 continue
+            # El tope se mide en la MÁS CORTA de las dos: si no, una palabra corta cabía en un nombre largo
+            # con tres letras de diferencia y salía como errata (Energodar / Energía, prueba de la 2.4.0).
+            corto = min(largo_a, len(b))
+            tope = 1 if corto <= 5 else (2 if corto <= 8 else 3)
             if not 0 < distancia(a.lower(), b.lower()) <= tope:
                 continue
             if nb <= 4 or nb < principales[a] * 0.05:
@@ -185,24 +190,34 @@ def canon(texto, minimo=5):
     return sorted(grupos, key=lambda g: (g["tipo"] != "ambigua", -g["formas"][0][1]))
 
 
+# La regla de palabra del recuento común (scripts/hi-recuento.py), copiada aquí porque el motor viaja solo:
+# una racha de letras o cifras con guiones y apóstrofos DENTRO. Partiendo por espacios, una raya suelta,
+# «|» o «---» contaban como palabra (25.748 frente a 25.668 en DMVM, 3-dic-2026).
+_PALABRA = re.compile(r"\w+(?:[-'’]\w+)*")
+
+
 def escanear(ruta, techo=120):
     ps = D.parrafos(ruta, D.ACEPTAR)
     texto = "\n".join(ps)
-    palabras = texto.split()
+    palabras = _PALABRA.findall(texto)
 
     tildes = {}
     for mal, bien in TILDES.items():
-        n = len(re.findall(rf"\b{mal}\b", texto))
-        if n:
-            tildes[mal] = {"→": bien, "casos": n, "ambigua": mal in AMBIGUAS}
+        # También con mayúscula, a principio de frase: «Despues» → «Después» (3-dic-2026).
+        for forma, buena in ((mal, bien), (mal[:1].upper() + mal[1:], bien[:1].upper() + bien[1:])):
+            n = len(re.findall(rf"\b{forma}\b", texto))
+            if n:
+                tildes[forma] = {"→": buena, "casos": n, "ambigua": mal in AMBIGUAS}
 
-    largos = [{"parrafo": i, "palabras": len(p.split()), "inicio": p[:60]}
-              for i, p in enumerate(ps) if len(p.split()) > techo]
+    largos = [{"parrafo": i, "palabras": len(_PALABRA.findall(p)), "inicio": p[:60]}
+              for i, p in enumerate(ps) if len(_PALABRA.findall(p)) > techo]
 
     return {
         "fichero": os.path.basename(ruta),
         "palabras": len(palabras),
-        "parrafos": len([p for p in ps if p.strip()]),
+        # Como el recuento común (hi-recuento.py): todos los párrafos, y aparte los que tienen texto.
+        "parrafos": len(ps),
+        "parrafos_con_texto": len([p for p in ps if p.strip()]),
         "guiones_dobles": guiones_por_funcion(ps),
         "comillas_rectas": texto.count('"') + texto.count("'"),
         "puntos_suspensivos_tres": len(re.findall(r"\.\.\.", texto)),
@@ -216,7 +231,8 @@ def escanear(ruta, techo=120):
 
 
 def imprimir(r):
-    print(f"\n  Fase 0 · {r['fichero']} — {r['palabras']:,} palabras · {r['parrafos']:,} párrafos\n")
+    print(f"\n  Fase 0 · {r['fichero']} — {r['palabras']:,} palabras · {r['parrafos']} párrafos "
+          f"({r['parrafos_con_texto']} con texto)\n")
 
     g = r["guiones_dobles"]
     if g["total"]:

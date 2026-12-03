@@ -35,6 +35,7 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -53,6 +54,19 @@ W_I, W_B = qn("w:i"), qn("w:b")
 W_P, W_TBL = qn("w:p"), qn("w:tbl")
 
 SCENE_RE = re.compile(r"^[\*∗•·\s]{1,8}$")
+
+
+def palabras_del_libro(md: str) -> int:
+    """Las palabras del libro con el recuento común de HumanInk (scripts/hi-recuento.py), la misma cifra que da el
+    maquetador. Si no lo encuentro (una copia suelta de este script), cuento igual: rachas de letras o cifras."""
+    import importlib.util
+    for c in (SKILL_DIR.parents[2] / "scripts" / "hi-recuento.py", Path.home() / ".humanink" / "scripts" / "hi-recuento.py"):
+        if c.is_file():
+            spec = importlib.util.spec_from_file_location("hi_recuento", str(c))
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m.palabras(md)
+    return len(re.findall(r"\w+(?:[-'’]\w+)*", md))
 
 
 def md_escape(text: str) -> str:
@@ -219,7 +233,9 @@ def main():
     out_dir.mkdir(exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", src.stem.lower()).strip("-")
     epub = Path(args.out).resolve() if args.out else out_dir / f"{slug}.epub"
-    md_out = out_dir / "manuscrito-completo.md"
+    # El texto para pandoc es de trabajo: va a una carpeta temporal, no a la vista en output/.
+    _trabajo = tempfile.TemporaryDirectory(prefix="humanink-epub-")
+    md_out = Path(_trabajo.name) / "manuscrito-completo.md"
 
     # Portada
     im = Image.open(cover)
@@ -232,11 +248,9 @@ def main():
     print(f"→ Extrayendo texto aceptado de {src.name} …")
     md = build_markdown(src)
     md_out.write_text(md, encoding="utf-8")
-    prose = [ln for ln in md.splitlines()
-             if ln.strip() and not ln.startswith(("#", ":::")) and ln.strip() != "\\* \\* \\*"]
-    words = len(re.sub(r"[#*\\]", "", " ".join(prose)).split())
+    words = palabras_del_libro(md)
     sections = md.count("\n# ") + (1 if md.startswith("# ") else 0)
-    print(f"  Markdown: {md_out}  (~{words} palabras, {sections} secciones h1)")
+    print(f"  Texto: ~{words} palabras, {sections} secciones h1")
 
     print("→ pandoc → EPUB …")
     # Compatibilidad de versiones de pandoc:

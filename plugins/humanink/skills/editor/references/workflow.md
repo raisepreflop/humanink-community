@@ -13,7 +13,7 @@ The user has indicated: $ARGUMENTS
 Context, chapter list, measured prose baseline and output paths, all in one call:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -37,20 +37,24 @@ python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --a /tmp/humanink/manuscrito
 echo "=== OUTPUT ==="
 SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
 DEST=$([ -d "$CARPETA" ] && echo "$CARPETA" || dirname "$CARPETA")
-OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-editor-${SLUG}").md"   # « (2)» si ya hay uno
-OUT_DOCX="${OUT_MD%.md}.docx"
-echo "Report will be saved to: $OUT_MD"
+# El borrador va escondido (.humanink/borradores/, « (2)» si ya hay uno): el autor solo ve el Word.
+echo "El informe se escribe en: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/informe-editor-${SLUG}")"
+
+echo "=== PREMISA Y SINOPSIS (del Word del autor, si las hay) ==="
+for N in premisa premise sinopsis synopsis; do
+  T="$(bash "$ROOT/scripts/hi-context.sh" "$DEST" --solo "$N" 2>/dev/null)" && { echo "--- $N ---"; echo "$T"; }
+done
 ```
 
 Read in this order:
 
 **Project reference documents** (if they exist):
-- `biblia.md` — characters, narrative arc, tone, universe, genres and subgenres
-- `estilo.md` — approved style guide. If it exists, it is law. Anything that contradicts it is an editorial error.
-- `escaleta.md` — the function of each chapter in the global arc
-- `premisa.md` / `sinopsis.md` — what the book promises and how it resolves it
+- the bible — characters, narrative arc, tone, universe, genres and subgenres
+- the style guide — approved. If it exists, it is law. Anything that contradicts it is an editorial error.
+- the outline (escaleta) — the function of each chapter in the global arc
+- the premise / synopsis — what the book promises and how it resolves it
 
-The block above prints the standard voice/structure documents (style, bible, outline, author profile, promises, forbidden words, name canon) in one call. For `premisa.md` / `sinopsis.md`, Read them with the Read tool if they exist.
+The block above prints all of them, always from the author's Word documents (style, bible, outline, author profile, promises, forbidden words, name canon, premise, synopsis) in one call. The author works only in Word: never ask for, or mention, a `.md` file.
 
 **The manuscript: do every `Read` the MANUSCRIPT block lists, in order, before writing a line.**
 It is the latest version of every chapter (the CHAPTERS list), read with the plugin's own reader
@@ -180,7 +184,7 @@ For the most extensive or relevant dialogues in the text:
 - Is each character's voice distinguishable? Without seeing the name, would you know who's speaking?
 - Does the subtext carry weight — is what the character does NOT say as important as what they say?
 - Do the dialogue tags add information the dialogue doesn't give, or are they redundant?
-- Are the punctuation and format consistent with `estilo.md`?
+- Are the punctuation and format consistent with the style guide?
 
 **D.2 — Problematic patterns in dialogue:**
 
@@ -221,7 +225,7 @@ Description in fiction is not decorative. Every description must work.
 
 ### BLOCK F — LITERARY STYLE
 
-*(Always compare against `estilo.md` if it exists. If it doesn't exist, evaluate internal coherence.)*
+*(Always compare against the style guide if it exists. If it doesn't exist, evaluate internal coherence.)*
 
 Before judging rhythm by ear, use the measured baseline from the PROSE BASELINE section of the
 first block — it turns "the prose feels monotonous" into "60% of sentences are under 8 words,
@@ -230,7 +234,7 @@ median 6". Do not re-run the script; the numbers are already in your context.
 **F.1 — Narrative voice:**
 
 - Is the voice consistent from beginning to end, or are there chapters that "sound" different without dramatic justification?
-- Does the narrative distance (close/far) vary across scenes in the way defined in `estilo.md`?
+- Does the narrative distance (close/far) vary across scenes in the way defined in the style guide?
 - Are there moments of head-hopping (POV change within the same scene without a clear typographic break)?
 
 **F.2 — Rhythm and syntax:**
@@ -313,7 +317,7 @@ The elements that work well and that a hasty revision could break. The author ne
 
 ## 3. Save the report in Word
 
-The first block printed the output path («Report will be saved to: …»). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten.
+The first block printed where the report is written («El informe se escribe en: …»): a working draft in `.humanink/borradores/`, not in the author's folder; the author only gets the Word. Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. Never name the draft file to the author.
 Write the complete report there with the Write tool. **«Comillas españolas» are only for literal quotes from the manuscript**
 — they are checked against the text; for anything else (a label, a reference author) use “comillas
 inglesas”. At the very end of the report, and only there, add this exact data block with your
@@ -326,31 +330,32 @@ appear in the Word:
 ```
 ````
 
-Then check, convert and record the invocation — one block. Replace `<ruta del .md>` with that path,
+Then check, convert and record the invocation — one block. Replace `<ruta del borrador>` with that path,
 and estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it (shell variables do
 not survive from one block to the next, so this block computes what it needs):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
-OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+OUT_MD="<ruta del borrador>"
 # Las citas: cada «…» del informe tiene que estar en el libro, tal cual. Con una falsa no hay Word.
 # (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
 python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"
-if [ $? -eq 1 ]; then echo "✗ Sin Word todavía: arregla esas citas en $OUT_MD y vuelve a pasar este bloque."; else
+if [ $? -eq 1 ]; then echo "✗ Sin Word todavía: arregla esas citas en el informe (está en $OUT_MD) y vuelve a pasar este bloque."; else
 # Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
-OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
-python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Editorial report — $(basename "$CARPETA")"; HECHO=$?
-# Dentro del informe integrado (HI_CONSERVAR_MD=1) el .md se queda: con él se monta el Word conjunto.
-[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }
+OUT_DOCX="$(python3 "$ROOT/scripts/hi-libre.py" word "$OUT_MD")"   # en la carpeta del autor
+python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe editorial — $(basename "$CARPETA")"; HECHO=$?
+# Dentro del informe integrado (HI_CONSERVAR_MD=1) el borrador se queda: con él se monta el Word conjunto.
+[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el borrador solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word listo: $OUT_DOCX" || echo "✗ El Word no ha salido bien. El texto no se ha perdido: vuelve a pasar este bloque."
 bash "$ROOT/scripts/hi-log.sh" awos-editor "Developmental Editor (06)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 fi
 ```
 
 **If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it,
-rewrite the `.md` and run the block again. Never deliver the report with a false quote.
+fix the draft and run the block again. Never deliver the report with a false quote.
 
 ---
 
@@ -364,7 +369,7 @@ Subplots: [N detected · N with closure · N unresolved]
 Scenes: [N analyzed · N to cut/merge]
 Dialogue: [diagnosis in one sentence]
 Descriptions: [diagnosis in one sentence]
-Style: [coherence with estilo.md: yes / no / no reference]
+Style: [coherence with the style guide: yes / no / no reference]
 
 🔴 Urgency 1: [problem]
 🔴 Urgency 2: [problem]
@@ -372,7 +377,7 @@ Style: [coherence with estilo.md: yes / no / no reference]
 
 ✅ Don't touch: [main strength]
 
-File: [the file name in the «✓ Word ready» line]
+File: [the file name in the «✓ Word listo» line]
 ```
 
 → "Once you've resolved the structural urgencies, use `/humanink:reader` for a second reading and `/humanink:copyeditor` for the final polish."

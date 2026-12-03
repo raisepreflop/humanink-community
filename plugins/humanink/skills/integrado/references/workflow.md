@@ -23,7 +23,7 @@ Rules that do not bend:
 ## 1. The book, what kind of book it is, and the warning — one block
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
@@ -36,7 +36,7 @@ python3 "$ROOT/scripts/hi-integrado.py" aviso "$CARPETA" --desde "$DESDE"; echo 
 - **The OBRA block says `FALTA`**: the subagents cannot ask anybody, so this is the only moment to
   ask. Put its questions (all of them, in one message) in the same message as the warning.
 - **Show the warning to the author** as the script printed it, without softening it: more than an
-  hour, close to 100 pages, high token use, what is already done and will not be paid again. Then
+  hour, one long document, high token use, what is already done and will not be paid again. Then
   ask: «¿Empiezo?». **Stop here until the author answers.** Only a clear yes starts step 2.
 - If the warning says **all five are already done**, there is nothing to ask: go straight to step 2
   (only a few minutes; the book is not read again, even if it says some charts have to be fixed).
@@ -49,7 +49,7 @@ asked to redo everything (`--rehacer`), this block leaves that mark next to the 
 only what is made after it counts, also if the run is cut and relaunched.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 # (aquí, si las hubo: la línea «hi-obra.py guardar …» con las respuestas del autor)
@@ -70,7 +70,7 @@ the book, and makes its Word again) and only then prints the synthesis brief. If
 path for the chat summary (step 6), in case they had written notes in it.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 python3 "$ROOT/scripts/hi-integrado.py" estado "$CARPETA"
@@ -132,7 +132,7 @@ three priorities: keep those three lines, they go in the chat summary.
 ## 5. Join them, check the quotes, make the Word — one block
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 SALIDA=$(python3 "$ROOT/scripts/hi-integrado.py" montar "$CARPETA"); MONTAR=$?
@@ -147,10 +147,11 @@ the `OUT_MD` path it printed.
 ### 5b. Check and convert — replace `<ruta del .md>` with that path
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
-OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+OUT_MD="<ruta del .md>"
+OUT_DOCX="$(python3 "$ROOT/scripts/hi-libre.py" word "$OUT_MD")"   # en la carpeta del autor
 # Cada «…» tiene que estar en el libro, tal cual. Las de los cinco informes ya pasaron su control;
 # la que falle suele venir de la síntesis.
 python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"; CITAS=$?
@@ -160,12 +161,12 @@ else
   python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe integrado — $(basename "$CARPETA")"
   # El Word solo vale con todos sus gráficos dentro: se cuentan en el propio Word.
   if python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --word "$OUT_DOCX"; then
-    echo "✓ Word ready: $OUT_DOCX"
+    echo "✓ Word listo: $OUT_DOCX"
     [ -z "${HI_CONSERVAR_MD:-}" ] && python3 "$ROOT/scripts/hi-integrado.py" recoger "$CARPETA"
     python3 "$ROOT/scripts/hi-integrado.py" estado "$CARPETA"
     bash "$ROOT/scripts/hi-log.sh" awos-integrado "Informe integrado" "$CARPETA" "$MODO" 0 0
   else
-    echo "✗ El Word no está bien. El informe está entero en $OUT_MD"
+    echo "✗ El Word no está bien (el porqué está arriba): no se lo des al autor todavía."
   fi
 fi
 ```
@@ -178,7 +179,8 @@ fi
 - **`✗ línea X: …` about a chart**: fix only that block in `OUT_MD`, with the numbers of its own
   report, and run 5b again (same path). Never remove a chart.
 - **`✗ El Word no está bien`** with nothing to fix in the `.md`: run 5b once more. If it says the same,
-  stop and tell the author: the text is whole in the `.md` (give the path).
+  stop and tell the author, in plain words, that the Word could not be made this time and why (what 5b
+  said). Do not send them to the `.md`: it is a working file, hidden in `.humanink/`.
 
 ## 6. Chat summary
 

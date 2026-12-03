@@ -23,7 +23,7 @@ Rules that do not bend:
 ## 1. The bible, what kind of book it is, and the warning — one block
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 python3 "$ROOT/scripts/hi-obra.py" "$CARPETA" "$ARGUMENTS" --guardar
@@ -40,6 +40,12 @@ python3 "$ROOT/scripts/hi-guion.py" aviso "$CARPETA" $R; echo "AVISO=$?"
   ask. Put its questions (all of them, in one message) in the same message as the warning. They are
   not compulsory here: if the author does not want to answer, the guide is made without them.
   Of the OBRA block, only the questions matter to you: the rest reaches the subagents by itself.
+- **The author already has the book written** (`MANUSCRITO=1`, with the 📖 line): the guide starts from
+  their book, not from the bible: the same chapters and scenes, with the numbers of their titles. Say
+  it to the author as the script printed it. If instead the script says it cannot read the chapters
+  (several files, or unreadable), show that ⚠️ line as it is: the guide would come from the bible
+  alone, and the author has to know before saying yes. The subagent that does the structure is
+  given the book's chapters and scenes, and the script refuses a structure that does not have them.
 - **Show the warning to the author** as the script printed it, without softening it: the documents
   it will use, the time, the token use, what is already done and will not be paid again. If the
   warning has `ESQUELETO_POSIBLE=1`, also ask whether they want the blank manuscript at the end (a
@@ -58,7 +64,7 @@ If step 1 asked the OBRA questions and the author answered them, put first, in t
 negra`). Remember the author's answer about the blank manuscript: you need it in step 4.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 # (aquí, si las hubo: la línea «hi-obra.py guardar …» con las respuestas del autor)
@@ -76,7 +82,7 @@ This is the block you run now, and again after each subagent. It shows what is d
 brief of the next step.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 python3 "$ROOT/scripts/hi-guion.py" estado "$CARPETA"
@@ -111,7 +117,7 @@ The block prints `SIGUIENTE=…`. With `SIGUIENTE=estructura` or `SIGUIENTE=fich
 Write `ESQUELETO=si` only if the author asked for the blank manuscript; otherwise leave `no`.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 ESQUELETO=no

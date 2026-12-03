@@ -6,12 +6,12 @@
     "url": "https://humanink.io"
   },
   "description": "HumanInk Community — la edición para miembros de Mientras Escribimos. Sin clave y sin activar: se instala desde el catálogo. Para recibir versiones nuevas, pulsa Sincronizar en el marketplace.",
-  "version": "2.4.0-club",
+  "version": "2.4.1-club",
   "plugins": [
     {
       "name": "humanink",
       "source": "./plugins/humanink",
-      "version": "2.4.0-club",
+      "version": "2.4.1-club",
       "description": "HumanInk Community — the editorial suite for Mientras Escribimos members. All collaborators except advertising-campaign management. Includes an integrated manuscript report, a scene script from your Bible, scene checks, a scene-by-scene rewrite plan with Word tracked changes, strategy (Market Analyst, Community Manager), Brain, the Humanizer, publishing tools and a local authorship log (AWAP) with your score and a draft certificate. No licence key, nothing to activate. Personal use.",
       "author": {
         "name": "Rais Busom",

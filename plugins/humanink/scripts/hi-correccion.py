@@ -45,8 +45,11 @@ sys.path.insert(0, OOXML)
 try:
     from lxml import etree
 except ImportError:
-    sys.exit("✗ Falta el módulo «lxml», que necesito para leer y escribir el control de cambios de Word.\n"
-             "  En tu ordenador: python3 -m pip install lxml. En Cowork, dímelo en el chat y lo resolvemos.")
+    # Para el autor, una frase que entienda; para el asistente, qué hacer (UAT 2.4.0: salía una orden de pip).
+    sys.exit("✗ No puedo poner los cambios marcados: a este ordenador le falta una pieza de Python que se llama "
+             "«lxml». Tu Word no se ha tocado.\n"
+             "  (Para el asistente: pide permiso al autor para instalarla —python3 -m pip install --user lxml— "
+             "y, si dice que sí, instálala tú y repite este paso. No le pidas que escriba órdenes.)")
 
 import crear           # noqa: E402
 import docxtc as D     # noqa: E402
@@ -423,7 +426,21 @@ def capitulos_de(ps):
         c["desde"], c["hasta"] = c["ps"][0]["i"], c["ps"][-1]["i"]
         c["palabras"] = sum(M.cuenta(p["texto"]) for p in c["ps"])
         c["nombre"] = c["titulo"] or "lo que va antes del primer título"
+    marcar_indice(caps)
     return caps
+
+
+def marcar_indice(caps):
+    """Las líneas de un índice que parecen títulos («CAPÍTULO 3 LAS ANOMALÍAS16»): un título solo, sin texto
+    detrás, seguido o precedido de otro igual, o que acaba en su número de página. Se marcan `indice` para no
+    contarlas como un segundo capítulo 3 (UAT 2.4.0: «hay 2 con ese número» por la entrada del índice)."""
+    solo = [bool(c["titulo"]) and len(c["ps"]) == 1 for c in caps]
+    for k, c in enumerate(caps):
+        if not solo[k]:
+            continue
+        en_racha = (k > 0 and solo[k - 1]) or (k + 1 < len(caps) and solo[k + 1])
+        con_pagina = re.search(r"(?:[^\d\s]|\.{2,}|\s)\s*\d{1,4}$", c["titulo"] or "") is not None
+        c["indice"] = en_racha or con_pagina
 
 
 def escenas_de(ps):
@@ -527,6 +544,8 @@ def _nombradas(t, caps, escenas):
 
     def por_numero(n):
         suyos = con_numero.get(n) if con_numero else [c for c in caps if c["id"] == str(n)]
+        if suyos and len(suyos) > 1 and any(not c.get("indice") for c in suyos):
+            suyos = [c for c in suyos if not c.get("indice")]   # la entrada del índice no es el capítulo
         if not suyos:
             falta.append(f"el capítulo {n}")
         elif len(suyos) > 1:
@@ -613,7 +632,8 @@ def imprimir_indice(caps, escenas):
     for c in caps:
         suyas = [e["id"] for e in escenas if c["desde"] <= e["desde"] <= c["hasta"]]
         print(f"{c['id']} · {corto(c['nombre'], 50)} · {c['desde']}-{c['hasta']} · {c['palabras']}"
-              + (f" · escenas {suyas[0]} a {suyas[-1]}" if len(suyas) > 1 else ""))
+              + (f" · escenas {suyas[0]} a {suyas[-1]}" if len(suyas) > 1 else "")
+              + (" · (línea del índice del libro)" if c.get("indice") else ""))
     print("=== FIN DEL ÍNDICE ===")
 
 
@@ -822,6 +842,9 @@ def cmd_leer(archivo, alcance, secciones):
         print(f"FALTA={' · '.join(falta)}")
     print(f"PARRAFOS={len(en_alcance)}")
     print(f"PALABRAS={palabras}")
+    grande = _modulo("hi_manuscrito", "hi-manuscrito.py").aviso_grande(palabras)
+    if grande:
+        print(grande)
     sueltos = {}
     for motivo in excluidos.values():
         if motivo != "separador":
@@ -1528,7 +1551,7 @@ def cmd_corregir(archivo, propuesta, sin_los_malos):
     if not fallos:
         for n, sim in simulaciones.items():
             pintar(suyos[n], sim.cursiva, prefijo)
-        I._escribir(marcado, raiz, listo)
+        I._activar_track_changes(marcado, raiz, listo)
         fallos = comprobar(base, listo, prefijo, simulaciones)
     if fallos:
         malo = os.path.join(trabajo, "no-valen")

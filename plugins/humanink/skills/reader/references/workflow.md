@@ -9,7 +9,7 @@ The user has indicated: $ARGUMENTS
 ## 1-2. Context, chapter list, objective measurement and output paths — one block, one turn
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -37,8 +37,6 @@ python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --a /tmp/humanink/manuscrito
 echo "=== OUTPUT ==="
 SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
 DEST=$([ -d "$CARPETA" ] && echo "$CARPETA" || dirname "$CARPETA")
-OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-lectura-${SLUG}").md"   # « (2)» si ya hay uno
-OUT_DOCX="${OUT_MD%.md}.docx"
 # Número de versión del manuscrito (-v31 o el antiguo -b31, en cualquier caja). Es la clave que
 # une las tres series del proyecto: palabras, intervenciones y calidad.
 VER=$(basename "$CARPETA" | sed -nE 's/.*-[vVbB]0*([0-9]+).*/\1/p')
@@ -54,7 +52,12 @@ if [ -d "$CARPETA" ]; then
   [ -n "$_UNO" ] && [ "$(printf '%s\n' "$_UNO" | wc -l | tr -d ' ')" = 1 ] && MANUS="$_UNO"
 fi
 LIBRO=$(python3 "$ROOT/scripts/ooxml/libros.py" libro "$MANUS" 2>/dev/null)
-OUT_JSON="$DEST/informe-lectura${LIBRO:+-$LIBRO}${VER:+-v$VER}.json"
+# UN solo nombre para el informe, su .json y su Word (2-dic-2026): antes el .md salía del nombre de la carpeta
+# («dmvm-b») y el .json del libro y la versión («dmvm-m01-v1»), y no casaban.
+BASE="informe-lectura-${LIBRO:-$SLUG}${VER:+-v$VER}"
+# El borrador va escondido (.humanink/borradores/, « (2)» si ya hay uno): el autor solo ve el Word.
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/$BASE")"
+OUT_JSON="$DEST/$BASE.json"
 echo "Report will be saved to: $OUT_MD"
 echo "Scores will be saved to: $OUT_JSON  (libro: ${LIBRO:-?} · versión: ${VER:-sin numerar})"
 ```
@@ -297,8 +300,8 @@ treinta versiones son treinta análisis que no se pueden comparar, y se pierde e
 demuestra que una reescritura funcionó: la curva de calidad junto a la de palabras. Un `.docx` se
 lee; un `.json` se compara.
 
-The first block printed the output path («Report will be saved to: …»). Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten.
-Write the complete integrated report there with the Write tool (the Word must carry **page numbers** in the footer).
+The first block printed the output path («Report will be saved to: …»): a working draft inside `.humanink/borradores/`, not in the author's folder. Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten.
+Write the complete integrated report there with the Write tool (the Word must carry **page numbers** in the footer). The author never sees this file: only the Word.
 **«Comillas españolas» are only for literal quotes from the manuscript** — they are checked against
 the text below; for anything else (a reference author's words, a label) use “comillas inglesas”.
 At the very end of the report, and only there, add this exact data block: the global score out of
@@ -311,15 +314,15 @@ report reads it; it does not appear in the Word.
 ```
 ````
 
-Then check, convert to Word and record the invocation — one block. Replace `<ruta del .md>` with
+Then check, convert to Word and record the invocation — one block. Replace `<ruta del borrador>` with
 that path, and estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it (shell
 variables do not survive from one block to the next, so this block computes what it needs):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
-OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+OUT_MD="<ruta del borrador>"
 # Las citas: cada «…» del informe tiene que estar en el libro, tal cual.
 # (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
 python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"; CITAS=$?
@@ -327,30 +330,34 @@ python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"; CITAS=$?
 # y mira que todos los gráficos estén bien escritos: uno mal escrito no llega al Word y nadie avisa.
 python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --poner; ARANAS=$?
 if [ "$CITAS" -eq 1 ] || [ "$ARANAS" -ne 0 ]; then
-  echo "✗ Sin Word todavía: arregla $OUT_MD y vuelve a pasar este bloque."
+  echo "✗ Sin Word todavía: arregla el informe (está en $OUT_MD) y vuelve a pasar este bloque."
 else
-  # Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
-  OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
-  python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe de lectura — $(basename "$CARPETA")"
+  # Solo Word para el autor (2-dic-2026): hi-a-word.sh llama a md2docx.py, no pisa un Word que ya haya
+  # (el nuevo pasa a « (2)», « (3)»…) y borra el borrador cuando el Word ha salido. HI_CONSERVAR_MD=1 lo
+  # guarda para este bloque: antes hay que mirar que las arañas estén dentro del Word.
+  OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }
+  OUT_DOCX="$(python3 "$ROOT/scripts/hi-libre.py" word "$OUT_MD")"
+  HI_CONSERVAR_MD=1 bash "$ROOT/scripts/hi-a-word.sh" "$OUT_MD" "Informe de lectura — $(basename "$CARPETA")"
   # Y que estén dentro del Word, que es lo que abre el autor.
-  if python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --estilo --word "$OUT_DOCX"; then
-    echo "✓ Word ready: $OUT_DOCX"
+  if [ -f "$OUT_DOCX" ] && python3 "$ROOT/scripts/hi-aranas.py" "$OUT_MD" --estilo --word "$OUT_DOCX"; then
+    echo "✓ Word listo: $OUT_DOCX"
+    [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el borrador solo se queda si el informe integrado lo pidió
     bash "$ROOT/scripts/hi-log.sh" awos-lector "Lector (07)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
   else
-    rm -f "$OUT_DOCX"   # el que acaba de hacer este bloque: así, al repetirlo, no se quedan dos
-    echo "✗ El Word no está bien. El informe está entero en $OUT_MD"
+    [ -f "$OUT_DOCX" ] && rm -f "$OUT_DOCX"   # el que acaba de hacer este bloque: así, al repetirlo, no se quedan dos
+    echo "✗ El Word no está bien. El texto no se ha perdido: vuelve a pasar este bloque."
   fi
-  echo "✓ Markdown conservado: $OUT_MD"
 fi
 ```
 
 **If a quote is reported as NOT in the book**, copy it from the manuscript exactly or remove it,
-rewrite the `.md` and run the block again. **If the charts check finds something** (each «✗»
-says the line and what is wrong), fix only that in the `.md`, with the numbers of its table, and run
-the block again: never remove a chart to pass it, and never change a score you already gave. Never
-deliver the report with a false quote or without the style radars. **If the `.md` passes and it is
-the Word that is not right**, run the block once more; if it says the same again, stop and tell the
-author what it says and where the `.md` is.
+rewrite the draft (the path the block prints) and run the block again. **If the charts check finds
+something** (each «✗» says the line and what is wrong), fix only that in the draft, with the numbers
+of its table, and run the block again: never remove a chart to pass it, and never change a score you
+already gave. Never deliver the report with a false quote or without the style radars. **If the draft
+passes and it is the Word that is not right**, run the block once more; if it says the same again,
+stop and tell the author, in plain words, that the Word did not come out and that the text is not
+lost. The author hears about the Word only: never a `.md`, never a path inside `.humanink`.
 
 ## 6. Chat summary
 
@@ -360,7 +367,7 @@ author what it says and where the `.md` is.
 Desarrollo: [X]/10 · Estilo: [X]/10 · Estructura: [X]/10 · PPT: [XX]/100 · BPS: [XX]/100 ([género])
 Recomendación de revisión: [opción] (gana Estructura X→Y, PPT X→Y)
 
-Word: [the file name in the «✓ Word ready» line]
+Word: [the file name in the «✓ Word listo» line]
 ```
 
 - PPT ≥ 70 → "✅ Competitiva. Pulir con `/humanink:copyeditor`."

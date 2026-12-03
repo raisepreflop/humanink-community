@@ -22,7 +22,9 @@ SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 # invocación se apuntaba a otro «proyecto» y el registro de autoría del libro se quedaba con la sesión
 # abierta (UAT, 2-oct-2026). Se recupera de la orden con la que se llamó al colaborador.
 if [ -z "$CARPETA" ]; then
-  _ARGS="${ARGUMENTS:-$(cat /tmp/humanink/args 2>/dev/null)}"
+  # Este guion corre dentro de un bloque: los argumentos son los de la sesión, la del padre del bloque.
+  _PP="$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')"
+  _ARGS="${ARGUMENTS:-$(cat "/tmp/humanink/args-$_PP" 2>/dev/null || cat "/tmp/humanink/args-$PPID" 2>/dev/null)}"
   FOLDER=""
   eval "$(HI_SIN_AWAP=1 "$PY" "$SELF_DIR/hi-args.py" "$_ARGS" 2>/dev/null | grep '^FOLDER=')" 2>/dev/null || true
   CARPETA="${FOLDER:-$(pwd)}"

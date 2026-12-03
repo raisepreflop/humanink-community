@@ -9,7 +9,7 @@ The user has indicated: $ARGUMENTS
 ## 1. Parse mode, folder and parameters
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -54,7 +54,7 @@ The deterministic wrap scripts (`compose-kdp-wrap.py` / `gen-kdp-wrap.py`) run s
 plugin and need only **Pillow**. Verify it's available before the `--wrap` step:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 python3 -X utf8 -c "import PIL; print('✓ Pillow', PIL.__version__)" 2>/dev/null \
   || echo "⚠ Pillow missing — run: python3 -m pip install pillow (needed for --wrap)"
@@ -65,11 +65,11 @@ python3 -X utf8 -c "import PIL; print('✓ Pillow', PIL.__version__)" 2>/dev/nul
 ## 3. Read the book documents
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
 echo "=== BIBLE ==="
-cat "$CARPETA/biblia.md" 2>/dev/null || echo "(no bible)"
+bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo biblia || echo "(no bible)"
 
 echo "=== BRIEFING / ANALYSIS ==="
 ANALISIS=$(find "$CARPETA" -maxdepth 1 \( -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' \) ! -name '.*' ! -name '~*' -exec ls -t {} + 2>/dev/null | head -1)
@@ -84,8 +84,7 @@ print(' '.join(text.split())[:2500])
 fi
 
 echo "=== AUTHOR PROFILE (the exact author name for the cover, and the bio) ==="
-if [ -f "$CARPETA/perfil-autor.md" ]; then head -c 4000 "$CARPETA/perfil-autor.md"
-elif [ -f "$CARPETA/perfil-autor.docx" ]; then python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" --read "$CARPETA/perfil-autor.docx" 2>/dev/null | head -c 4000
+if PERFIL=$(bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo perfil-autor); then printf '%s\n' "$PERFIL" | head -c 4000
 else echo "(no author profile — the author name comes from the manuscript's title page or the bible)"; fi
 
 echo "=== BLURB (from the Copywriter) ==="
@@ -191,6 +190,8 @@ so the author can fill them in before generating.
 - Trend: conceptual and geometric, or photorealistic with technological elements
 - Palette: cold and spatial (black, electric blue, silver, cyan)
 - Typography: modern, clean sans-serif (Futura, Gill Sans, Montserrat)
+
+**Idioma:** escribe este documento en español de España (o en la lengua en que te escriba el autor), también los títulos, las etiquetas y el pie: traduce la plantilla de abajo, que está en inglés para ti. Nada en inglés llega al autor: el bloque que hace el Word no lo deja pasar si quedan títulos en inglés o el título sin rellenar.
 
 ```markdown
 ---
@@ -384,7 +385,7 @@ low-res.
    `{"blocks":[{"type":"head","text":"…"},{"type":"body","text":"…"}],"bio":"…","spine_title":"…","spine_author":"…","spine_direction":"up"}`
 4. Run:
    ```bash
-   [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+   [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
    ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
    [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
    PAGINAS="${PAGINAS:-<pages from step 1>}"; PAPEL="${PAPEL:-<white|cream|color, from step 1>}"
@@ -398,7 +399,7 @@ low-res.
 in one, with bleed) built to KDP geometry. It fixes the page size but not an internal spine offset or
 a baked barcode.
    ```bash
-   [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+   [ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
    ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
    [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
    PAGINAS="${PAGINAS:-<pages from step 1>}"; PAPEL="${PAPEL:-<white|cream|color, from step 1>}"
@@ -423,7 +424,7 @@ The ebook cover is **only the front cover** (no back cover or spine). The dimens
 `AUTHOR NAME` and an empty image box). Never tell the author the ebook cover is ready.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 # Generate the ebook cover as a standalone HTML
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 [ -n "${CARPETA:-}" ] || { eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; }
@@ -503,7 +504,7 @@ After running all active modes, show this clear summary:
 At the end of each run, Claude estimates the tokens used and records the invocation:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 # Claude estimates the tokens before running this block:
 #   tokens_in  ≈ words of read files × 1.33

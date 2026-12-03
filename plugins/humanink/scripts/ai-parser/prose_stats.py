@@ -11,16 +11,30 @@ Uso:
 
 Salida legible por defecto; --json para encadenar.
 """
+import importlib.util
 import json
+import os
 import re
 import statistics
 import sys
 from pathlib import Path
 
+
+def _recuento():
+    """El recuento común de palabras y de párrafos de HumanInk (scripts/hi-recuento.py): el mismo número
+    aquí, en el informe y en el resto de herramientas (2-dic-2026)."""
+    ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hi-recuento.py")
+    spec = importlib.util.spec_from_file_location("hi_recuento", ruta)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+_RC = _recuento()
+
 # Diálogo en español: raya (—), comillas latinas («») o inglesas ("").
 _DIALOGUE_START = re.compile(r'^\s*(—|–|-\s|«|"|“)')
 _SENT_SPLIT = re.compile(r'(?<=[.!?…])\s+|\n{2,}')
-_WORD = re.compile(r"\b[\wáéíóúüñÁÉÍÓÚÜÑ']+\b", re.UNICODE)
 # Adverbios de modo: -mente (español) y -ly (inglés), para manuscritos en cualquiera de los dos.
 _ADVERB = re.compile(r"\b\w+(mente|ly)\b", re.IGNORECASE | re.UNICODE)
 _PARENTHETICAL = re.compile(r"[—–(:;]|\.\.\.|…")
@@ -30,21 +44,17 @@ _SCENE_BREAK = re.compile(r'^\s*(\*\s*\*\s*\*|---|—{3,}|###)\s*$', re.MULTILIN
 
 def read_text(path: Path) -> str:
     if path.suffix.lower() == ".docx":
-        try:
-            import docx
-        except ImportError:
-            sys.exit("Falta python-docx para leer .docx: pip install python-docx")
-        return "\n".join(p.text for p in docx.Document(str(path)).paragraphs)
+        # Con el lector del propio plugin (no pide python-docx): cambios aceptados, tablas e imágenes marcadas.
+        return _RC.texto_de(str(path))
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
 def analyze(text: str) -> dict:
     lines = [l for l in text.splitlines()]
     sentences = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip()]
-    lengths = [len(_WORD.findall(s)) for s in sentences]
+    lengths = [_RC.palabras(s) for s in sentences]
     lengths = [n for n in lengths if n > 0]
-    words = _WORD.findall(text)
-    total = len(words)
+    total = _RC.palabras(text)
 
     if not lengths:
         return {"error": "sin frases analizables"}

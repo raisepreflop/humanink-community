@@ -9,14 +9,18 @@ El usuario ha indicado: $ARGUMENTS
 ## 1. Cargar el estado y las escenas de la pasada — un bloque, un turno
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > /tmp/humanink/args
+mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > "/tmp/humanink/args-$PPID"
 # El plan está en la carpeta del libro, también si te han dado la ruta de un fichero o de un capítulo.
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
 echo "Carpeta del plan: $DEST"
+# El plan es memoria de HumanInk, no un fichero del autor: está en .humanink/ (salvo que el Studio lo dejara a la vista).
+PLAN_JSON="$(python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" plan.json)"
+echo "El plan (máquina): $PLAN_JSON"
+echo "El plugin (ROOT): $ROOT"
 
 echo "=== LO QUE DICE EL PLAN ANTES DE TOCAR NADA ==="
 PASADA_PEDIDA=$(printf '%s' "$ARGUMENTS" | grep -oE -- '--pasada[ =]+[0-9]+' | grep -oE '[0-9]+' | head -1)
@@ -24,8 +28,13 @@ PASADA_PEDIDA=$(printf '%s' "$ARGUMENTS" | grep -oE -- '--pasada[ =]+[0-9]+' | g
 python3 "$ROOT/scripts/hi-plan.py" "$DEST" ${PASADA_PEDIDA:+--pasada} ${PASADA_PEDIDA:+"$PASADA_PEDIDA"}; HI_PLAN=$?
 echo "HI_PLAN=$HI_PLAN"
 
-echo "=== DOCUMENTOS DE VOZ Y ESTRUCTURA ==="
-bash "$ROOT/scripts/hi-context.sh" "$DEST"
+echo "=== LO QUE EL AUTOR TIENE ESCRITO (solo lo que hay) ==="
+# Con --solo se lee cada documento si existe y, si no, no se dice nada: que falte la escaleta o el estilo no es un fallo
+# de la pasada, y el autor no tiene por qué enterarse (equipo rojo, UAT 2.4.0).
+# prohibidas y canon: la lista de palabras prohibidas y el canon de nombres del autor (memoria escondida), si los hay.
+for DOC in estilo biblia prohibidas canon; do
+  TEXTO_DOC="$(bash "$ROOT/scripts/hi-context.sh" "$DEST" --solo "$DOC")" && { echo "--- $DOC ---"; echo "$TEXTO_DOC"; }
+done
 
 echo "=== VERSIÓN ACTUAL Y LA SIGUIENTE ==="
 HI_SOURCE=""; HI_OUT=""
@@ -45,20 +54,33 @@ python3 "$ROOT/scripts/ooxml/docxtc.py" "$HI_SOURCE" inventario
 
 if [ "$HI_PLAN" -eq 0 ]; then
   echo "=== LAS ESCENAS DE ESTA PASADA ==="
-  python3 "$ROOT/scripts/hi-mapa-escenas.py" escenas "$DEST" --origen "$HI_SOURCE" ${PASADA_PEDIDA:+--pasada} ${PASADA_PEDIDA:+"$PASADA_PEDIDA"}
+  # con-plan: el mapa de escenas busca plan.json a la vista; esto se lo deja mientras corre y lo retira al acabar.
+  python3 "$ROOT/scripts/hi-plan.py" con-plan "$DEST" -- python3 "$ROOT/scripts/hi-mapa-escenas.py" escenas "$DEST" --origen "$HI_SOURCE" ${PASADA_PEDIDA:+--pasada} ${PASADA_PEDIDA:+"$PASADA_PEDIDA"}
   ESCENAS=$?; echo "ESCENAS=$ESCENAS"
   if [ "$ESCENAS" -eq 3 ]; then
     echo "=== EL MANUSCRITO CON ÍNDICES DE PÁRRAFO (plan por capítulos) ==="
     python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" --listar
+    # Sale entero: si pasa de 120.000 palabras, díselo al autor antes de leerlo (2-dic-2026).
+    python3 "$ROOT/scripts/hi-manuscrito.py" "$HI_SOURCE" --aviso
   fi
 fi
 ```
 
 **El plan manda antes que tú.** Con `HI_PLAN=3` (o una línea «PARAR:»), no se ejecuta nada: di lo
-que dice esa línea y para. Así es si no hay plan, si está **sin aprobar** (que te lo confirme de
-palabra en el chat no vale), si la pasada pedida va contra lo que el autor dejó dicho (que no se pode
-su texto, que no haya cambios de estilo o texto escrito por la IA) o si ya no queda ninguna. Si ha
-cambiado de idea, que lo cambie en su plan o en su perfil. Si no hay plan, dile:
+que dice esa línea y para. Así es si no hay plan, si está **sin aprobar**, si la pasada pedida va
+contra lo que el autor dejó dicho (que no se pode su texto, que no haya cambios de estilo o texto
+escrito por la IA) o si ya no queda ninguna. Si ha cambiado de idea, que lo cambie en su plan o en su
+perfil.
+
+**Plan sin aprobar: el autor lo aprueba aquí, en el chat.** Dile en llano que el plan es la lista de
+lo que se va a hacer con su libro y que no se toca nada hasta que él diga que sí. Pregúntale si
+aprueba el plan entero, si quita alguna pasada, o si solo quiere dar por buena esta. Con su sí (sus
+palabras en el chat, no una deducción tuya), la propia línea «PARAR» trae la orden exacta
+(`hi-plan.py aprobar …`, con `--pasada N` si solo es una y `--quita N,N` si quita alguna): córrela y
+vuelve a pasar este bloque. Si no contesta que sí, no la corras. Una pasada aprobada sola no aprueba
+las demás.
+
+Si no hay plan, dile:
 > "No hay plan. Ejecuta `/humanink:plan [carpeta]` primero: una pasada sin plan es una
 > reescritura sin criterio."
 
@@ -75,8 +97,14 @@ encima de un fichero que ya existe.
   no, vuelve a empezar con la carpeta del libro (en un libro por capítulos, con la ruta del capítulo
   más nuevo).
 
-Después **lee `plan.json` con la herramienta Read** (está en la carpeta del plan): lo necesitas para
-el criterio de cierre, las zonas intocables y, al final, para marcar la pasada.
+Después **lee el plan con la herramienta Read**, en la ruta que salió como «El plan (máquina)»: lo
+necesitas para el criterio de cierre y las zonas intocables. No lo edites tú: la pasada se marca con
+`hi-plan.py` (paso 7).
+
+**Los números de párrafo.** El número de la izquierda es el índice del párrafo dentro del Word, y
+cuenta también los párrafos vacíos, que no se enseñan. Por eso el último número puede ser mayor que
+las líneas que ves (por ejemplo 773 párrafos en el Word, 768 con texto: los otros cinco están vacíos).
+Usa siempre el número tal cual sale; **no cuentes líneas** para calcular uno.
 
 **Lo que imprime el apartado de las escenas** (`ESCENAS=0`):
 - `PASADA=N` es la pasada que se hace. Debajo, cada escena que toca, con lo que dice el plan y su motivo.
@@ -121,16 +149,19 @@ algo fuera de alcance, anótalo para la bitácora; no lo arregles.
   y se rellenan los huecos «[ESCRIBE AQUÍ: …]» que dejó la Estructura (salen detrás de su escena):
   `buscar` es el hueco entero y `reemplazar`, el texto.
 - Las **zonas intocables** del plan son literales y no se interpretan.
-- `estilo/prohibidas.md`: las `[DURA]` están vetadas; minimiza las `[VIGILADA]`.
-- `entity-canon.md`: los nombres propios se escriben EXACTAMENTE así.
-- Toda prosa nueva se escribe ya en el registro final de `estilo.md`. No se homogeneiza después.
+- Solo si vas a **escribir prosa**: si el autor tiene una lista de palabras prohibidas, las `[DURA]`
+  están vetadas y minimizas las `[VIGILADA]`; si tiene un canon de nombres, los nombres propios se
+  escriben EXACTAMENTE así. Si existen, han salido arriba («prohibidas» y «canon»); si no salieron, sigue
+  sin decir nada: no es un fallo ni un aviso para el autor.
+- Toda prosa nueva se escribe ya en el registro final de la guía de estilo del autor (el apartado
+  «estilo» que salió arriba). No se homogeneiza después.
 
 Con `NECESITA_PROPUESTA=0` no escribas nada: pasa al paso 4.
 
 ## 4. Montar el lote y enseñárselo al autor — un bloque
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -143,7 +174,7 @@ if [ -z "$HI_SOURCE" ] || [ -z "$HI_OUT" ] || [ -e "$HI_OUT" ] || [ -L "$HI_OUT"
   exit 1
 fi
 LOTE="$DEST/.reescritura/lote-$(basename "${HI_OUT%.docx}").json"
-python3 "$ROOT/scripts/hi-mapa-escenas.py" lote "$DEST" --origen "$HI_SOURCE" --salida "$LOTE" ${PASADA_PEDIDA:+--pasada} ${PASADA_PEDIDA:+"$PASADA_PEDIDA"}
+python3 "$ROOT/scripts/hi-plan.py" con-plan "$DEST" -- python3 "$ROOT/scripts/hi-mapa-escenas.py" lote "$DEST" --origen "$HI_SOURCE" --salida "$LOTE" ${PASADA_PEDIDA:+--pasada} ${PASADA_PEDIDA:+"$PASADA_PEDIDA"}
 echo "LOTE=$?"
 ```
 
@@ -164,7 +195,7 @@ Con `--simular`, **quédate aquí**: el lote está montado y no se ha tocado nad
 ## 5. Aplicar y verificar — un bloque, una sola vez
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -205,11 +236,11 @@ else
     echo "✗ No entra ningún cambio del lote (arriba está el motivo): no se ha creado ninguna versión. Tu versión sigue siendo $(basename "$HI_SOURCE"). No marques la pasada como hecha."
   else
     # Siempre marcado: es lo que deja al autor aceptar o rechazar cada escena en Word.
-    python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" "$HI_OUT" --lote "$LOTE" --marcado
+    python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" "$HI_OUT" --lote "$LOTE" --marcado --activar-track
     APLICADO=$?; echo "APLICADO=$APLICADO"
   fi
   if [ -f "$HI_OUT" ]; then
-    python3 "$ROOT/scripts/hi-mapa-escenas.py" verificar "$HI_OUT" --base "$HI_SOURCE" --pasada "$N"; VERIFICADO=$?
+    python3 "$ROOT/scripts/hi-plan.py" con-plan "$DEST" -- python3 "$ROOT/scripts/hi-mapa-escenas.py" verificar "$HI_OUT" --base "$HI_SOURCE" --pasada "$N"; VERIFICADO=$?
     if [ "$VERIFICADO" -eq 0 ]; then
       python3 "$ROOT/scripts/ooxml/comparar.py" "$HI_OUT" "$HI_SOURCE"
     else
@@ -246,6 +277,11 @@ escena («Pasada N · Escena 3.2»), y rechazar los de esta pasada devuelve exac
 antes. Si falla, **la versión no vale**: el bloque la aparta y la anterior sigue intacta. No lo
 maquilles: dilo, explica qué falló en consecuencias (no en jerga) y no marques la pasada como hecha.
 
+Si algún mensaje del motor te manda a correr `scripts/ooxml/verify_docx.py` (con ruta relativa), no lo
+corras tal cual: tu carpeta de trabajo no es la del plugin. Usa la ruta absoluta:
+`python3 "$ROOT/scripts/ooxml/verify_docx.py" "<la versión nueva>" --base "<la versión de partida>"`,
+con `ROOT` definido como en los bloques de arriba.
+
 Un aviso de "ancla desplazada ±N párrafos" no es un fallo —es el motor haciendo su trabajo—, pero si
 son muchos, el plan se ha quedado viejo y conviene decírselo al autor.
 
@@ -254,14 +290,31 @@ son muchos, el plan se ha quedado viejo y conviene decírselo al autor.
 Solo si ha salido `VERIFICADO=0`; y si además salió «⚠ Hay cambios que no han entrado», solo cuando
 el autor diga que la da por hecha así. En cualquier otro caso, deja el plan como está.
 
-Con Edit sobre `plan.json`: la pasada a `"hecha"`, y añade `build`, `delta_palabras_real` y `fecha`.
-Si era la última de su tanda, la tanda queda cerrada y **toca puerta**: no sigas a la siguiente sin
-que el autor conteste.
+Marca la pasada con la herramienta, no con Edit: sustituye `<N>` por el número de la pasada,
+`<versión>` por el nombre del fichero nuevo y `<±palabras>` por la diferencia real que sacó
+`comparar.py` (con su signo; si no la tienes, quita `--delta`):
 
-En un libro por capítulos, la pasada está `"hecha"` cuando se ha pasado por todos los capítulos que
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
+DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
+python3 "$ROOT/scripts/hi-plan.py" hecha "$DEST" <N> --build "<versión>" --delta <±palabras>
+```
+
+Eso apunta la pasada como hecha, con su versión, la diferencia de palabras y la fecha. Si era la
+última de su tanda, la tanda queda cerrada y **toca puerta**: no sigas a la siguiente sin que el
+autor conteste.
+
+En un libro por capítulos, la pasada está hecha cuando se ha pasado por todos los capítulos que
 toca. Hasta entonces no la marques: deja en la bitácora cuáles van.
 
-Luego llama a `/humanink:bitacora` para dejar registro de lo decidido.
+**La bitácora la dejas tú, sin pedírsela al autor.** El autor no tiene que saber que existe un
+comando aparte: cuando acabes, apunta tú lo decidido siguiendo las instrucciones de la bitácora (léelas con Read en
+`$ROOT/skills/bitacora/SKILL.md`, con la ruta del plugin que salió arriba en «El plugin (ROOT)»; la bitácora es memoria interna y no sale como fichero para el autor). Si no puedes hacerlo, díselo en llano: «No he
+podido apuntar esta pasada en el registro del libro; queda hecha igualmente y puedo apuntarla cuando
+quieras». Nunca le digas que escriba `/humanink:bitacora`.
 
 ## 8. Cerrar en el chat
 

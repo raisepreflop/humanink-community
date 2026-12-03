@@ -7,7 +7,7 @@ Run the generator. **`$ROOT` must be this plugin's install directory** — the f
 yourself (you know it — it's where this file lives):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 python3 "$ROOT/skills/help/scripts/build_help.py" "$ROOT"
 ```

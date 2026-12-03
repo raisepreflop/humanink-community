@@ -7,10 +7,10 @@ El usuario ha indicado: $ARGUMENTS
 ## 1. Diagnosticar — un bloque, un turno
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > /tmp/humanink/args
+mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > "/tmp/humanink/args-$PPID"
 # La carpeta de trabajo es la del libro, también si te han dado la ruta de un fichero o de un capítulo.
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
@@ -54,6 +54,8 @@ echo "Lote:     $DEST/.reescritura/lote-fase0-$STEM.json"
 echo "Párrafos: $PARRAFOS"
 
 python3 "$ROOT/scripts/ooxml/fase0_scan.py" "$HI_SOURCE"
+# Un libro de más de 120.000 palabras: díselo al autor antes de leer los párrafos (2-dic-2026).
+python3 "$ROOT/scripts/hi-manuscrito.py" "$HI_SOURCE" --aviso
 ```
 
 **Con una línea «✗ PARAR» no se sigue**, ni tampoco con los pasos de después: di lo que pone, con
@@ -84,6 +86,12 @@ y el texto entero. **Léelo con Read** (a trozos si es largo): de ahí salen los
 cuenta lo que hay: dobles guiones por función, comillas rectas, puntos suspensivos de tres puntos,
 tildes sistemáticas candidatas, nombres propios con variantes, capítulos sin estilo de encabezado y
 capítulos sin ningún corte de escena. **Cita sus cifras, no las recuentes.**
+
+**Cuántos párrafos hay.** El scanner y el fichero de párrafos cuentan solo los que tienen texto; el
+inventario del Word (`docxtc.py … inventario`) cuenta también los vacíos, y por eso da más (por ejemplo,
+773 frente a 768: son cinco párrafos en blanco). No es un fallo ni una pérdida. Con el autor, habla de
+las cifras del scanner (sin los vacíos), y el `i` de cada párrafo es su posición en el Word, vacíos
+incluidos: usa siempre ese número, no lo calcules contando líneas.
 
 ## 2. Quién hace cada cosa
 
@@ -126,9 +134,19 @@ el trabajo está hecho con criterio.
 
 ### El canon: preguntar, no elegir
 
-Presenta las variantes con su frecuencia y **pregunta**, aunque una sea claramente mayoritaria:
-el error puede ser el que más aparece. Y avisa de las erratas en sitios sensibles — en un caso
-real, la errata de un nombre estaba en la última línea del libro.
+El scanner agrupa los nombres **por parecido de letras**, así que a veces junta dos cosas distintas
+(en un libro real, «Energodar», una ciudad, con «Energía», una palabra corriente). Antes de nada,
+mira cada grupo en el texto (con Read sobre el fichero de párrafos, buscando cada forma):
+
+- Si son **dos cosas distintas** (una ciudad y una palabra, dos personajes con nombres parecidos),
+  no es un problema de canon: descártalo y no se lo cuentes al autor como fallo.
+- Si es **el mismo nombre escrito de dos maneras**, presenta las variantes con su frecuencia y
+  **pregunta**, aunque una sea claramente mayoritaria: el error puede ser el que más aparece.
+- Si no queda ninguna variante real, no hay nada de canon: no lo menciones ni lo pongas como
+  pendiente en el acta.
+
+Y avisa de las erratas en sitios sensibles — en un caso real, la errata de un nombre estaba en la
+última línea del libro.
 
 ### Los cortes de escena
 
@@ -171,7 +189,7 @@ Si no hay nada que cambiar, no escribas ningún lote ni sigas: dilo en dos líne
 El bloque ensaya primero el lote entero y solo escribe si entra todo.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -222,7 +240,7 @@ if ! python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" --lote "$LOTE" --ma
   exit 1
 fi
 
-python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" "$HI_OUT" --lote "$LOTE" --marcado
+python3 "$ROOT/scripts/ooxml/intervene.py" "$HI_SOURCE" "$HI_OUT" --lote "$LOTE" --marcado --activar-track
 APLICADO=$?; echo "APLICADO=$APLICADO"
 if [ ! -f "$HI_OUT" ]; then
   echo "✗ No se ha creado $(basename "$HI_OUT"). Tu versión sigue siendo $(basename "$HI_SOURCE")."
@@ -230,6 +248,8 @@ if [ ! -f "$HI_OUT" ]; then
 fi
 python3 "$ROOT/scripts/ooxml/verify_docx.py" "$HI_OUT" --base "$HI_SOURCE"; VERIFICADO=$?
 echo "VERIFICADO=$VERIFICADO"
+# Los enlaces del índice de Word (_Toc…) que ya venían rotos en el libro de partida no se avisan:
+# verify_docx.py los descuenta con --base (3-dic-2026).
 if [ "$APLICADO" -ne 0 ] || [ "$VERIFICADO" -ne 0 ]; then
   # Una versión que no vale no puede quedar como la última. Se aparta con su lote, sin pisar nada.
   APARTE="$DEST/.reescritura/no-valen"; mkdir -p "$APARTE"
@@ -242,7 +262,8 @@ if [ "$APLICADO" -ne 0 ] || [ "$VERIFICADO" -ne 0 ]; then
   exit 1
 fi
 bash "$ROOT/scripts/hi-log.sh" awos-fase0 "Fase 0 · produccion y canon" "$DEST" "fase0" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
-echo "Escribe el acta en: $DEST/.reescritura/acta-fase0.md"
+# El acta se escribe en un borrador escondido; el autor solo recibe el Word.
+echo "Escribe el acta en: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/informes/acta-fase0")"
 ```
 
 - Si el ensayo dice que algo no entra, corrige el lote y vuelve a pasar el bloque, **dos veces como
@@ -250,35 +271,34 @@ echo "Escribe el acta en: $DEST/.reescritura/acta-fase0.md"
 - Si sale «✗ La versión no vale», **no la des por hecha**: di qué ha fallado, en consecuencias y no
   en jerga. La versión queda apartada y la anterior sigue intacta.
 - Cuando ha salido bien, no lo pases otra vez: la versión nueva ya sería el origen.
+- «✓ enlaces con destino — N enlaces rotos que ya venían así en el original» son marcas del índice
+  de Word que el libro de partida ya traía rotas: **no se lo cuentes al autor como un fallo**. Un ⚠ de
+  «enlaces a marcadores que no existen: _Toc…» sí es nuevo de esta limpieza: dilo.
+  Si te manda a correr `scripts/ooxml/verify_docx.py` con ruta relativa, usa
+  `python3 "$ROOT/scripts/ooxml/verify_docx.py" "<versión>" --base "<origen>"`, con la ruta absoluta.
 
 ## 5. Acta de ejecución
 
 El acta es el documento que justifica cada decisión si alguien pregunta dentro de un año: una tabla
 por bloque con qué se hizo, cuántos casos, qué queda pendiente y por qué.
 
-1. Escríbela con Write, en Markdown, en la ruta de «Escribe el acta en:».
-2. Pasa este bloque: la convierte a Word en `informes/` sin pisar la de otra vez.
+1. Escríbela con Write, en Markdown, en la ruta de «Escribe el acta en:» (es un borrador que no ve
+   el autor: él solo recibe el Word).
+2. Pasa este bloque: la convierte a Word en `informes/` sin pisar la de otra vez, y borra el borrador.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
 DEST="$CARPETA"; [ -f "$DEST" ] && DEST="$(dirname "$DEST")"
-ACTA="$DEST/.reescritura/acta-fase0.md"
-if [ ! -f "$ACTA" ]; then
-  echo "✗ No hay acta en $ACTA. Escríbela antes de convertirla."
+# El borrador ya escrito (el último de la carpeta escondida); pedir otro nombre aquí daría uno que aún no existe.
+ACTA="$(ls -t "$DEST/informes/.humanink/borradores/"acta-fase0*.md 2>/dev/null | head -1)"
+if [ -z "$ACTA" ] || [ ! -f "$ACTA" ]; then
+  echo "✗ No hay acta escrita. Escríbela en el borrador que te dijo «Escribe el acta en:» antes de convertirla."
   exit 1
 fi
-mkdir -p "$DEST/informes"
-FINAL="$DEST/informes/acta-fase0.docx"; i=2
-while [ -e "$FINAL" ] || [ -L "$FINAL" ]; do FINAL="$DEST/informes/acta-fase0 ($i).docx"; i=$((i+1)); done
-if python3 "$ROOT/scripts/md2docx.py" "$ACTA" "$FINAL" "Fase 0 · acta" && [ -f "$FINAL" ]; then
-  echo "Acta: $FINAL"
-else
-  echo "✗ No se ha podido crear el Word del acta. El texto sigue en $ACTA."
-  exit 1
-fi
+bash "$ROOT/scripts/hi-a-word.sh" "$ACTA" "Fase 0 · acta"
 ```
 
 ## 6. Cerrar en el chat

@@ -71,6 +71,23 @@ def util(nombre):
     return not (base.startswith("~$") or base.startswith("._") or base.startswith("."))
 
 
+def _papel(carpeta, nombre):
+    """El fichero que vale para un papel, relativo a la carpeta del libro (Club 2.4.1: el autor trabaja en Word).
+    «biblia.md» busca también «biblia.docx» y «biblia (N)», el número más alto, como `hi-libre.py vigente`. El
+    plan y la memoria de HumanInk pueden estar escondidos en .humanink/ (el más reciente, como `hi-libre interno`)."""
+    tallo, ext = os.path.splitext(nombre)
+    if ext.lower() == ".json":
+        hay = [x for x in (os.path.join(".humanink", nombre), nombre) if os.path.isfile(os.path.join(carpeta, x))]
+        return max(hay, key=lambda x: os.path.getmtime(os.path.join(carpeta, x))) if hay else None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hi_libre", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                           "hi-libre.py"))
+    libre = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(libre)
+    ruta = libre.vigente(carpeta, tallo)
+    return os.path.basename(ruta) if ruta else None
+
+
 def inventariar(carpeta):
     carpeta = os.path.expanduser(carpeta)
     if not os.path.isdir(carpeta):
@@ -83,19 +100,20 @@ def inventariar(carpeta):
         if papel == "manuscrito":
             continue
         for p in patrones:
-            hit = next((f for f in sueltos if f.lower() == p.lower()), None)
+            hit = _papel(carpeta, p)
             if hit:
                 encontrado[papel] = {"fichero": hit, "palabras": palabras(os.path.join(carpeta, hit))}
                 break
         else:
             faltan.append(papel)
+    suyos = {d["fichero"].lower() for d in encontrado.values()}
 
     # El manuscrito: el documento largo. Si hay varios numerados, es una serie de versiones.
     candidatos = []
     for f in sueltos:
         if not f.lower().endswith((".docx", ".md", ".txt")):
             continue
-        if any(f.lower() == n.lower() for ns in PAPELES.values() for n in ns):
+        if f.lower() in suyos or any(f.lower() == n.lower() for ns in PAPELES.values() for n in ns):
             continue
         n = palabras(os.path.join(carpeta, f))
         if n >= MINIMO_MANUSCRITO:

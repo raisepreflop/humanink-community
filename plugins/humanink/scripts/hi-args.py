@@ -174,6 +174,26 @@ chapter = re.sub(r'(?:^|(?<=\s))~?/[^\s"]+', " ", chapter)      # rutas sueltas 
 chapter = re.sub(r'"[^"]*"|“[^”]*”', " ", chapter)       # any remaining quotes
 chapter = re.sub(r'\s+', " ", chapter).strip()
 
+# --- un Word nombrado sin su ruta, detrás de la carpeta (UAT 2.4.0) --------
+# «"/x/Mi libro" 5 DMVM-m01-v01.docx»: el nombre del Word acababa dentro del capítulo («5 DMVM-m01-v01.docx»)
+# y la skill buscaba el libro por su cuenta (el corrector ofreció la biblia). Si ese nombre está en la
+# carpeta, el libro es ese Word y el capítulo, lo que queda. Puede llevar espacios: vale el más largo que exista.
+if os.path.isdir(folder) and chapter:
+    palabras = chapter.split(" ")
+    hecho = None
+    for i in range(len(palabras)):
+        for j in range(len(palabras), i, -1):
+            nombre = " ".join(palabras[i:j])
+            if re.search(EXT + r'$', nombre, flags=re.I) and os.path.isfile(os.path.join(folder, nombre)):
+                hecho = (i, j, nombre)
+                break
+        if hecho:
+            break
+    if hecho:
+        i, j, nombre = hecho
+        folder = os.path.join(folder, nombre)
+        chapter = " ".join(palabras[:i] + palabras[j:]).strip()
+
 # --modo-suelto (1-dic-2026): lo pide el escritor fantasma, que se puede invocar «rewrite 7 <ruta>», sin
 # guiones. Se cargaban las instrucciones de reescribir y aquí quedaba MODE=nuevo con «rewrite 7» de capítulo.
 # Solo cuenta la primera palabra que sobra, y las demás skills no lo piden.
@@ -191,7 +211,7 @@ for k, v in (("MODE", mode), ("FOLDER", folder), ("CHAPTER", chapter),
     print(f"{k}={shlex.quote(v)}")
 
 # --conservar (28-nov-2026): el informe integrado lanza los cinco informes con esta opción, que viaja
-# en sus argumentos (y en /tmp/humanink/args) a TODOS sus bloques: así cada uno deja su .md junto al
+# en sus argumentos (y en /tmp/humanink/args-$PPID) a TODOS sus bloques: así cada uno deja su .md junto al
 # Word para montar el conjunto, aunque un bloque olvide la variable. Solo se emite si está: nunca
 # apaga un HI_CONSERVAR_MD=1 que venga de fuera.
 if re.search(r'(?:^|\s)--conservar(?=\s|$)', raw, flags=re.I):

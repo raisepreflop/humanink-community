@@ -47,7 +47,9 @@ import argparse
 import copy
 import difflib
 import json
+import os
 import re
+import shlex
 import shutil
 import sys
 import zipfile
@@ -746,6 +748,17 @@ def _escribir(entrada, raiz, salida, extra=None):
                 z_out.writestr(nombre, datos)
 
 
+# Lo que va antes de w:trackRevisions en settings.xml (el esquema fija el orden; Word avisa si no).
+_ANTES_DE_TRACK = ("writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime",
+                   "doNotDisplayPageBoundaries", "displayBackgroundShape", "printPostScriptOverText",
+                   "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts", "embedSystemFonts",
+                   "saveSubsetFonts", "saveFormsData", "mirrorMargins", "alignBordersAndEdges",
+                   "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter", "gutterAtTop", "hideSpellingErrors",
+                   "hideGrammaticalErrors", "activeWritingStyle", "proofState", "formsDesign", "attachedTemplate",
+                   "linkStyles", "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge",
+                   "revisionView")
+
+
 def _activar_track_changes(entrada, raiz, salida):
     """Deja el documento en modo revisión, para que el autor siga marcando al editar."""
     extra = {}
@@ -753,8 +766,10 @@ def _activar_track_changes(entrada, raiz, salida):
         with zipfile.ZipFile(entrada) as z:
             if "word/settings.xml" in z.namelist():
                 s = etree.fromstring(z.read("word/settings.xml"))
-                if s.find(w("trackChanges")) is None:
-                    s.insert(0, etree.Element(w("trackChanges")))
+                if s.find(w("trackRevisions")) is None:
+                    previos = [i for i, e in enumerate(s) if isinstance(e.tag, str)
+                               and etree.QName(e).localname in _ANTES_DE_TRACK]
+                    s.insert(previos[-1] + 1 if previos else 0, etree.Element(w("trackRevisions")))
                 extra["word/settings.xml"] = etree.tostring(
                     s, xml_declaration=True, encoding="UTF-8", standalone=True)
     except Exception:
@@ -907,7 +922,11 @@ def main():
         if not a.dry_run and inf["aplicadas"]:
             print(f"\n  → {a.salida}")
             print("  Verifica antes de seguir:")
-            print(f"     python3 verify_docx.py {a.salida} --base {a.entrada}")
+            # Con la ruta entera del programa y comillas: así funciona copiada tal cual desde cualquier
+            # carpeta y con nombres con espacios (3-dic-2026, con OK de Rais).
+            verificar = os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify_docx.py")
+            print(f"     python3 {shlex.quote(verificar)} {shlex.quote(os.path.abspath(a.salida))}"
+                  f" --base {shlex.quote(os.path.abspath(a.entrada))}")
         print()
     return 1 if inf["fallidas"] else 0
 

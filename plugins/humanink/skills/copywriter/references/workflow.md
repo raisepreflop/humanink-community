@@ -11,7 +11,7 @@ The user has indicated: $ARGUMENTS
 ## 1. Parse mode and folder
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -43,7 +43,7 @@ The Read tool cannot open a `.docx`, so this block finds the latest version of e
 Word ones into text and prints, for each, the path to read:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; LIBRO="$FOLDER"; CARPETA="$FOLDER"
 [ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"
@@ -62,11 +62,11 @@ fuente() { # <nombre> <ruta>
   esac
 }
 echo "=== FUENTES ==="
-fuente BIBLIA "$(primero "$CARPETA/biblia.md" "$CARPETA/biblia.docx")"
-fuente BRIEFING "$(primero "$CARPETA/briefing-editorial.docx" "$CARPETA/briefing-editorial.md")"
+fuente BIBLIA "$(python3 "$ROOT/scripts/hi-libre.py" vigente "$CARPETA" biblia)"
+fuente BRIEFING "$(python3 "$ROOT/scripts/hi-libre.py" vigente "$CARPETA" briefing-editorial)"
 fuente INFORME "$(python3 "$ROOT/scripts/hi-libre.py" ultimo "$CARPETA" 'informe-lectura-*.docx')"
 fuente MERCADO "$(ultimo '(' -name 'informe-mercado-*.docx' -o -name 'analisis-*.docx' ')')"
-fuente PERFIL "$(primero "$CARPETA/perfil-autor.md" "$CARPETA/perfil-autor.docx")"
+fuente PERFIL "$(python3 "$ROOT/scripts/hi-libre.py" vigente "$CARPETA" perfil-autor)"
 # La voz: una muestra repartida del libro, vaya en un fichero o en varios. El primero de la lista puede
 # ser la dedicatoria. Los avisos del buscador se quedan a la vista: «EL MANUSCRITO NO SE HA CARGADO».
 LISTA=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$LIBRO" --lista | grep -vF '(no previous chapters)')
@@ -185,6 +185,8 @@ report's language, and only those):
 - Third person or second person depending on the genre and the detected tone
 - Last paragraph: 1-2 closing sentences. Fiction and memoir: an open question or an unsolvable dilemma. Non-fiction: what the reader will be able to understand or do, with no promise the book doesn't keep
 - Optional at the end: 1 genre line in italics (*For readers of [Comparable Author 1] and [Comparable Author 2]*)
+
+**Idioma:** escribe este documento en español de España (o en la lengua en que te escriba el autor), también los títulos, las etiquetas y el pie: traduce la plantilla de abajo, que está en inglés para ti. Nada en inglés llega al autor: el bloque que hace el Word no lo deja pasar si quedan títulos en inglés o el título sin rellenar.
 
 ```markdown
 ---
@@ -422,8 +424,12 @@ Tagline = the 4-8 word sentence that summarizes the book for advertising, social
 
 ## 7. Save all documents
 
+The author only receives Word files. The text is written first in a hidden draft (`.humanink/borradores/`), and the next block turns it into the Word and deletes the draft.
+
+**7a. Where each text goes.** Run this block first. It prints the draft path for each document you are going to write; write each text in its path (with `Write`), in the chat's language, and keep the three paths for 7b:
+
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 [ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"
@@ -433,32 +439,29 @@ echo "$ARGUMENTS" | grep -qi "\-\-amazon"   && DO_AMAZON=true
 echo "$ARGUMENTS" | grep -qi "\-\-taglines" && DO_TAGLINES=true
 echo "$ARGUMENTS" | grep -qi "\-\-all"      && DO_BLURB=true && DO_AMAZON=true && DO_TAGLINES=true
 if ! $DO_BLURB && ! $DO_AMAZON && ! $DO_TAGLINES; then DO_BLURB=true; DO_AMAZON=true; DO_TAGLINES=true; fi
-TITULO=$(grep -m1 "^# " "$CARPETA/biblia.md" 2>/dev/null | sed 's/^# //' | sed 's/ — .*//')
+$DO_BLURB    && echo "Borrador de la contraportada: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/blurb-contraportada")"
+$DO_AMAZON   && echo "Borrador de la ficha de Amazon: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/ficha-amazon")"
+$DO_TAGLINES && echo "Borrador de los eslóganes: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/taglines")"
+```
+
+**7b. The Word.** Once the texts are written in those paths, replace each `<ruta del borrador de …>` with the one 7a printed and delete the lines of the documents you did not write (if you did only `--blurb`, keep only the blurb line):
+
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
+[ -f "$CARPETA" ] && CARPETA="$(dirname "$CARPETA")"
+# La primera línea de la biblia que vale (en Word no queda el «# »), sin «— Biblia».
+TITULO=$(bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo biblia 2>/dev/null | grep -m1 . | sed 's/^# //; s/ — .*//')
+case "$TITULO" in [Bb]iblia*|[Bb]ible*) TITULO="" ;; esac
 [ -n "$TITULO" ] || TITULO="$(basename "$CARPETA")"
 
-if $DO_BLURB; then
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/blurb-contraportada.md" \
-    "$CARPETA/blurb-contraportada.docx" "Blurb and bio — $TITULO"
-  if [ $? -eq 0 ]; then rm -f "$CARPETA/blurb-contraportada.md"; echo "✓ Blurb: $CARPETA/blurb-contraportada.docx"   # el .md solo se borra si el Word salió
-  else echo "✗ No se ha podido crear blurb-contraportada.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
-fi
-
-if $DO_AMAZON; then
-  # The Amazon HTML is saved as .html to paste directly into KDP
-  # The rest of the listing is saved in Word
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/ficha-amazon.md" \
-    "$CARPETA/ficha-amazon.docx" "Amazon listing — $TITULO"
-  if [ $? -eq 0 ]; then rm -f "$CARPETA/ficha-amazon.md"; echo "✓ Amazon listing: $CARPETA/ficha-amazon.docx"   # el .md solo se borra si el Word salió
-  else echo "✗ No se ha podido crear ficha-amazon.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
-fi
-
-if $DO_TAGLINES; then
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/taglines.md" \
-    "$CARPETA/taglines.docx" "Taglines — $TITULO"
-  if [ $? -eq 0 ]; then rm -f "$CARPETA/taglines.md"; echo "✓ Taglines: $CARPETA/taglines.docx"   # el .md solo se borra si el Word salió
-  else echo "✗ No se ha podido crear taglines.docx ahora: si hay uno en la carpeta, es de antes. El texto sigue en el .md, si lo habías escrito."; fi
-fi
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador de la contraportada>" "Contraportada y biografía — $TITULO"
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador de la ficha de Amazon>" "Ficha de Amazon — $TITULO"
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador de los eslóganes>" "Eslóganes — $TITULO"
 ```
+
+If a line says it cannot make the Word, the text is not lost: run the block again. The files are named `blurb-contraportada`, `ficha-amazon` and `taglines` (with ` (2)`, ` (3)`… if the author already has one: the old one is never overwritten).
 
 ---
 
@@ -507,7 +510,7 @@ fi
 At the end of each run, Claude estimates the tokens used (`tokens_in` ≈ words read × 1.33, `tokens_out` ≈ words generated × 1.33) and records the invocation with the shared tail (it appends the usage event and writes the silent project checkpoint in one call):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 _AWOS_MODO=$(echo "$ARGUMENTS" | grep -oE '\-\-(blurb|amazon|taglines|all)' | head -1)
 # La carpeta, vacía: hi-log.sh la saca de la orden. Con $(pwd) el uso se apuntaba a otro proyecto.

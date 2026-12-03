@@ -23,7 +23,7 @@ Rules that do not bend:
 ## 1. Which scene, against which card, and the warning — one block
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 R=""; case " $FLAGS " in *" --rehacer "*) R="--rehacer" ;; esac
@@ -43,7 +43,8 @@ python3 "$ROOT/scripts/hi-escena.py" preparar "$CARPETA" "$CHAPTER" $R; echo "PR
   author as printed.
   - If there is **`ELEGIDA=1`** (the author did not say which scene and the script took the last one
     written) or **`AVISO_SI=1`** (the bible is very long, the cost is high, or the script set aside or
-    doubted a line of the manuscript —every ⚠️ line says which—, so the scene it would read may be wrong),
+    doubted a line of the manuscript —every ⚠️ line says which—, or the title of the scene in the book does not
+    match the title of its card in the guide, so the scene it would read may be wrong),
     ask: «¿La verifico?».
     **Stop here until the author answers.** Only a clear yes starts step 2. If the author wants another
     scene, run step 1 again with that number.
@@ -52,7 +53,7 @@ python3 "$ROOT/scripts/hi-escena.py" preparar "$CARPETA" "$CHAPTER" $R; echo "PR
 ## 2. The brief — one block (run it again only if step 3 says so)
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 python3 "$ROOT/scripts/hi-escena.py" encargo "$CARPETA" "$CHAPTER" --root "$ROOT"; echo "ENCARGO=$?"
@@ -71,10 +72,11 @@ python3 "$ROOT/scripts/hi-escena.py" encargo "$CARPETA" "$CHAPTER" --root "$ROOT
 ## 3. The verdict and the Word — one block
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
-python3 "$ROOT/scripts/hi-escena.py" cerrar "$CARPETA" "$CHAPTER"; HECHO=$?; echo "CERRAR=$HECHO"
+C=""; case " $FLAGS " in *" --cambios "*) C="--cambios" ;; esac
+python3 "$ROOT/scripts/hi-escena.py" cerrar "$CARPETA" "$CHAPTER" $C; HECHO=$?; echo "CERRAR=$HECHO"
 [ "$HECHO" -eq 0 ] && bash "$ROOT/scripts/hi-log.sh" awos-verificar-escena "Verificar escena" "$CARPETA" "$MODO" 0 0
 ```
 
@@ -103,7 +105,7 @@ If it printed `CAMBIOS=N` with N above 0:
 ## 5. The tracked changes — one block, only with the author's yes
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 python3 "$ROOT/scripts/hi-escena.py" cambios "$CARPETA" "$CHAPTER"; echo "CAMBIOS_HECHOS=$?"

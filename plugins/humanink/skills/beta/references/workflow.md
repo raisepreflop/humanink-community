@@ -11,7 +11,7 @@ The user has indicated: $ARGUMENTS
 ## 1. Read the project context, what kind of book it is, and which file is the manuscript
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -21,7 +21,7 @@ echo "=== MANUSCRIPT (what you will read in §3.bis) ==="
 python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --lista
 ```
 
-The context loader prints these standard docs if they exist (the `.md`, or its Word when the `.md` is gone):
+The context loader prints these documents if they exist, always from the author's Word (the author works only in Word; never ask for a `.md` file):
 - `biblia` — tone, characters, universe, **declared target audience**
 - `perfil-autor` — genre, sub-genre, target readers
 - `estilo` — reference voice and tone
@@ -125,7 +125,7 @@ Dealbreakers (abandons the book if...):
 A beta reader has read the WHOLE book: the ending is what decides whether they recommend it. Now that the avatar is fixed, read it entire:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 python3 "$ROOT/scripts/hi-manuscrito.py" "$FOLDER" --a /tmp/humanink/manuscrito-beta.txt
@@ -282,17 +282,18 @@ Put it like this:
 ## 5. Save the report
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
 SLUG=$(python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --slug)
 DEST=$([ -d "$CARPETA" ] && echo "$CARPETA" || dirname "$CARPETA")
-OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" base "$DEST/informe-beta-${SLUG}").md"   # « (2)» si ya hay uno
-echo "Saving to: $OUT_MD"
+# El borrador va escondido (.humanink/borradores/, « (2)» si ya hay uno): el autor solo ve el Word.
+echo "El informe se escribe en: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$DEST/informe-beta-${SLUG}")"
 ```
 
 Write the complete report (avatar + first-person reaction) to the path the block above printed,
-using the Write tool. Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. **«Comillas españolas» only for literal quotes from the manuscript**; for
+using the Write tool: a working draft in `.humanink/borradores/`, not in the author's folder. The author
+only gets the Word; never name the draft file to them. Use it exactly as printed, even when it ends in « (2)»: that is how an earlier report is not overwritten. **«Comillas españolas» only for literal quotes from the manuscript**; for
 anything else use “comillas inglesas”. At the very end, and only there, add this exact data block
 —your star verdict × 2 as the score out of 10, and the verdict sentence—. The integrated report
 reads it; it does not appear in the Word:
@@ -303,28 +304,29 @@ reads it; it does not appear in the Word:
 ```
 ````
 
-Then convert to Word, replacing `<ruta del .md>` with that same path:
+Then convert to Word, replacing `<ruta del borrador>` with that same path:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"
-OUT_MD="<ruta del .md>"; OUT_DOCX="${OUT_MD%.md}.docx"
+OUT_MD="<ruta del borrador>"
 # Las citas: cada «…» del informe tiene que estar en el libro, tal cual. Con una falsa no hay Word.
 # (El libro de la carpeta, no un .txt de /tmp: ese pudo dejarlo otro libro. Equipo rojo, 28-nov-2026.)
 python3 "$ROOT/scripts/hi-citas.py" "$CARPETA" "$OUT_MD"
-if [ $? -eq 1 ]; then echo "✗ Sin Word todavía: arregla esas citas en $OUT_MD y vuelve a pasar este bloque."; else
-# Dentro del informe integrado (HI_CONSERVAR_MD=1) el .md se queda: con él se monta el Word conjunto.
+if [ $? -eq 1 ]; then echo "✗ Sin Word todavía: arregla esas citas en el informe (está en $OUT_MD) y vuelve a pasar este bloque."; else
+# Dentro del informe integrado (HI_CONSERVAR_MD=1) el borrador se queda: con él se monta el Word conjunto.
 # Un informe anterior no se pisa: si ya hay un Word con ese nombre, este pasa a « (2)», « (3)»…
-OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }; OUT_DOCX="${OUT_MD%.md}.docx"
-python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Beta reader report — $(basename "${CARPETA}")"; HECHO=$?
-[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear el Word: el texto sigue en el .md de la misma carpeta."
+OUT_MD="$(python3 "$ROOT/scripts/hi-libre.py" par "$OUT_MD")" || { echo "✗ No he podido mirar si ya hay un Word con ese nombre: no hago el Word."; exit 1; }
+OUT_DOCX="$(python3 "$ROOT/scripts/hi-libre.py" word "$OUT_MD")"   # en la carpeta del autor
+python3 "$ROOT/scripts/md2docx.py" "$OUT_MD" "$OUT_DOCX" "Informe de lectura beta — $(basename "${CARPETA}")"; HECHO=$?
+[ "$HECHO" = 0 ] && [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "$OUT_MD"   # el borrador solo se borra si el Word salió
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word listo: $OUT_DOCX" || echo "✗ El Word no ha salido bien. El texto no se ha perdido: vuelve a pasar este bloque."
 fi
 ```
 
-If a quote is reported as NOT in the book, copy it from the manuscript exactly or remove it, rewrite
-the `.md` and run the block again.
+If a quote is reported as NOT in the book, copy it from the manuscript exactly or remove it, fix
+the draft and run the block again.
 
 ---
 
@@ -343,7 +345,7 @@ Pace: [holds you / lets you go at point X]
 
 Verdict: ★★★★☆ — "[sentence]"
 
-Word file: [the file name in the «✓ Word ready» line]
+Word file: [the file name in the «✓ Word listo» line]
 ```
 
 → "For structural editorial analysis use `/humanink:reader`. For complete manuscript development use `/humanink:editor`."
@@ -359,7 +361,7 @@ Claude estimates the tokens before running this block:
 - `tokens_out` ≈ words of generated content × 1.33
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"; CARPETA="$FOLDER"; MODO="$MODE"
 bash "$ROOT/scripts/hi-log.sh" awos-beta "Beta Reader (08)" "$CARPETA" "$MODO" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"

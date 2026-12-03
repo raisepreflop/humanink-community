@@ -30,7 +30,7 @@ output carefully. **If the output is too long and gets cut or saved to a file, r
 file, in parts, before writing.**
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 # CARPETA = the book (its folder, or the Word you were given) · DEST = the book folder, always a folder.
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
@@ -58,6 +58,8 @@ for N in $(seq 2 40); do [ -e "$PRE-$N.md" ] && ULTIMO=$N; done
 BORRADOR="$PRE.md"; [ "$ULTIMO" -gt 0 ] && BORRADOR="$PRE-$((ULTIMO+1)).md"
 echo "Convention:  ${HI_MODE:-}"
 echo "Current:     ${HI_SOURCE:-(none)}"
+# If the line above the arguments says «Parto de … corrector / humanizador», tell the author in one line
+# which Word you start from before writing (the corrector's Word may have changes not yet accepted).
 echo "Destination: $HI_OUT"
 echo "Draft:       $BORRADOR"
 if [ "${HI_MODE:-}" != chapters ] && [ -n "${HI_SOURCE:-}" ]; then
@@ -96,6 +98,8 @@ for i, p in enumerate(doc.paragraphs):
 " "$HI_SOURCE" 2>/dev/null || echo "⚠️  No he podido sacar el índice de párrafos de ese Word. Díselo al autor: section e insert lo necesitan."
 fi
 
+# Over 120,000 words: tell the author before reading it (2-dic-2026). Prints nothing for a shorter book.
+python3 "$ROOT/scripts/hi-manuscrito.py" "$CARPETA" --aviso
 echo "=== EXISTING CHAPTERS (full text) ==="
 bash "$ROOT/scripts/latest-chapters.sh" "$CARPETA" | while IFS= read -r f; do
   echo "=== $(basename "$f") ==="
@@ -105,16 +109,17 @@ done
 
 Now read the combined output, section by section — the checks are the same as always:
 
-**Voice and structure (STYLE / BIBLE / OUTLINE / …):** if `promesas.md` exists, before writing
+**Voice and structure (STYLE / BIBLE / OUTLINE / …):** if the PROMISES section has entries, before writing
 **list in one line the open threads that touch this chapter** and respect them: no promise to the
 reader may disappear without resolution.
 
 **First-order constraints (put them first in your writing plan):**
-1. The `[DURA]` (or unprefixed) entries in `estilo/prohibidas.md` are **banned**; minimize the `[VIGILADA]` ones.
-2. Proper names are written EXACTLY as in `entity-canon.md` (canonical name or registered alias). A name that mutates mid-novel is the most expensive continuity error to fix.
+1. The `[DURA]` (or unprefixed) entries in the FORBIDDEN WORDS section are **banned**; minimize the `[VIGILADA]` ones.
+2. Proper names are written EXACTLY as in the NAME CANON section (canonical name or registered alias). A name that mutates mid-novel is the most expensive continuity error to fix.
 
-If `estilo.md`, `biblia.md` or `escaleta.md` are missing, stop and warn:
-> "I need the base documents to write in your voice. Without them I would be inventing. Use `/humanink:coach` (bible + outline) and `/humanink:style` (style guide) before continuing."
+If the STYLE, BIBLE or OUTLINE section says there is none yet (they are the author's Word documents, the highest « (N)» first), stop and tell the author, in Spanish:
+> «Para escribir con tu voz necesito tu guía de estilo, tu biblia y tu escaleta. Sin ellas me lo inventaría. Hazlas con `/humanink:style` (estilo) y `/humanink:coach` (biblia y escaleta) y seguimos.»
+Name only the ones that are actually missing. Never mention file extensions.
 
 **Research (RESEARCH):** Read each relevant research document listed (Read tool). Read **all** the
 research documents relevant to the chapter. An incorrect fact breaks the credibility of the prose
@@ -161,7 +166,7 @@ exist yet. Before planning:
   `section` and `insert` need a current file: without one, stop and ask for the manuscript.
 
 To pass a different path or chapter to the following blocks, store it first (each block reads it):
-`printf '%s' '<the new arguments>' > /tmp/humanink/args`.
+`printf '%s' '<the new arguments>' > "/tmp/humanink/args-$PPID"`.
 
 **Your text goes to the `Draft:` path** (Write tool), nowhere else: the save block reads only that
 draft and removes it once the Word exists (with `--conservar` it stays).
@@ -197,13 +202,13 @@ Before writing the first sentence:
 - Scene 2: [...]
 - At least 2 complete units. No clear goal = filler.
 
-**Style table by prose type** (from `estilo.md` → Style mix):
+**Style table by prose type** (from the STYLE section → Style mix):
 - Action scenes of the chapter: [style from the table]
 - Descriptions: [style from the table]
 - Dialogue: [style from the table]
 - Introspection: [style from the table]
 
-**Untouchable zones** (from `perfil-autor.md` / `estilo.md`):
+**Untouchable zones** (from the AUTHOR PROFILE and STYLE sections):
 - [List here before writing]
 
 ---
@@ -238,7 +243,7 @@ Write the complete chapter from scratch.
 Follow the writing checklist:
 
 **Voice and distance:**
-- Person and verb tense according to `estilo.md`
+- Person and verb tense according to the STYLE section
 - Correct narrative distance for each type of scene
 - No head-hopping within the same scene
 
@@ -270,7 +275,7 @@ chapter already existed and that accepting or rejecting the changes is up to the
 
 Write the text to the `Draft:` path, then convert it and record the invocation — one block (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -289,17 +294,17 @@ echo "Borrador usado: $BORRADOR"
 convierte() {
   if [ "${HI_MODE:-}" = chapters ] && [ -n "${HI_SOURCE:-}" ]; then
     # This chapter already has its Word: the new text is marked inside a copy of it, as in rewrite.
-    HECHO="✓ Chapter written anew, with track changes"
+    HECHO="✓ Capítulo escrito de nuevo, con control de cambios"
     python3 "$ROOT/scripts/md2docx.py" "$BORRADOR" "$HI_OUT" --base="$HI_SOURCE" --mode rewrite
   else
-    HECHO="✓ New chapter"
+    HECHO="✓ Capítulo nuevo"
     python3 "$ROOT/scripts/md2docx.py" "$BORRADOR" "$HI_OUT" "" --libro
   fi
 }
 if convierte && [ -f "$HI_OUT" ]; then
   [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "${BORRADOR:?}"   # el borrador solo se borra si el Word ha salido
   printf '%s: %s\n' "$HECHO" "$HI_OUT"
-  [ -n "${HI_SOURCE:-}" ] && printf 'The previous file is not touched: %s\n' "$HI_SOURCE"
+  [ -n "${HI_SOURCE:-}" ] && printf 'Tu manuscrito no se ha tocado: %s\n' "$HI_SOURCE"
 else
   echo "✗ No se ha podido crear el Word: el texto sigue en $BORRADOR"
 fi
@@ -322,7 +327,7 @@ Apply the same writing checklist as in new mode. The goal may include `--goal "X
 Write the new text to the `Draft:` path, then create the Word and record the invocation — one block (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -342,14 +347,14 @@ if [ -z "$BORRADOR" ]; then
 fi
 echo "Borrador usado: $BORRADOR"
 # One chapter per file: marked inside a copy of it. Whole book in one Word: a separate Word.
-APARTE=""; HECHO="✓ Rewrite with track changes"
-if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ Rewritten chapter, in its own Word"; fi
+APARTE=""; HECHO="✓ Capítulo reescrito, con control de cambios"
+if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ Capítulo reescrito, en un Word aparte"; fi
 if python3 "$ROOT/scripts/md2docx.py" "$BORRADOR" "$HI_OUT" \
     --base="$HI_SOURCE" \
-    --mode rewrite ${APARTE:+--aparte} && [ -f "$HI_OUT" ]; then
+    --mode rewrite ${APARTE:+--aparte} ${APARTE:+--capitulo} ${APARTE:+"$CHAPTER"} && [ -f "$HI_OUT" ]; then
   [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "${BORRADOR:?}"   # el borrador solo se borra si el Word ha salido
   printf '%s: %s\n' "$HECHO" "$HI_OUT"
-  [ -n "$APARTE" ] && printf 'The manuscript is not touched: %s\n' "$HI_SOURCE"
+  [ -n "$APARTE" ] && printf 'Tu manuscrito no se ha tocado: %s\n' "$HI_SOURCE"
 else
   echo "✗ No se ha podido crear el Word: el texto sigue en $BORRADOR"
 fi
@@ -373,8 +378,13 @@ the first block) — use it to identify the section; do not run another listing.
 Write **only** the new section (not the whole chapter). Apply the checklist.
 
 Before running the block, fill in two lines, copying the words as the paragraph index shows them:
-- `SECTION_MARKER`: the first words of the section's **first** paragraph (the goal, if it already is
-  that). They must match one paragraph only.
+- `SECTION_MARKER`: the first words of the section's **first** paragraph, copied from the paragraph
+  index. Never the goal itself: if the author said «el interrogatorio», find in the index the paragraph
+  where that scene starts and copy its first words. They must match one paragraph only. Left as
+  `__PRIMERAS_PALABRAS__`, the block stops without writing.
+  A scene asked for by its place («la primera escena», «la segunda», «la última», «escena 2.1», «la
+  tercera escena del capítulo 4») is found by the block itself, with the scene map: leave both lines as
+  they are. If that scene is not there, the block stops and says why; tell the author in those words.
 - `SECTION_END=""` (one Word per chapter only): the first words of the first paragraph that must
   **not** change, or `FIN` if the section runs to the end of the chapter. Left empty, it works only if
   the Word itself shows where the section ends (a heading or a scene separator); otherwise it stops.
@@ -382,7 +392,7 @@ Before running the block, fill in two lines, copying the words as the paragraph 
 Write the new section to the `Draft:` path, then create the Word and record the invocation — one block (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -401,20 +411,30 @@ if [ -z "$BORRADOR" ]; then
   echo "✗ PARAR: no encuentro el borrador $PRE.md. Escribe el texto en la ruta «Draft» y vuelve a guardar."; exit 1
 fi
 echo "Borrador usado: $BORRADOR"
-# The first words of the paragraph to replace. If the goal only describes it, write those words here.
-SECTION_MARKER="$GOAL"
+# The first words of the FIRST paragraph to replace, copied from the paragraph index. Never the goal
+# itself («primera escena», «el interrogatorio»…): find that paragraph in the index and copy its words.
+SECTION_MARKER="__PRIMERAS_PALABRAS__"
 # One chapter per file: first words of the first paragraph that does NOT change, or FIN.
 SECTION_END=""
-APARTE=""; HECHO="✓ Section rewritten with track changes"
-if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ New section, in its own Word"; fi
+# A scene asked for by its place («la primera escena», «la última», «escena 2.1»): the script finds it in the
+# Word with the scene map and fills both lines itself (it wins over what is written above).
+SECCION_HALLADA=""
+POS="$(python3 "$ROOT/scripts/hi-mapa-escenas.py" seccion "$HI_SOURCE" --pide "${GOAL:-}" --capitulo "${CHAPTER:-}")" \
+  || { printf '%s\n' "$POS"; exit 1; }
+[ -n "$POS" ] && eval "$POS"
+[ -n "$SECCION_HALLADA" ] && echo "Sección: $SECCION_HALLADA"
+case "$SECTION_MARKER" in (""|__PRIMERAS_PALABRAS__)
+  echo "✗ PARAR: falta SECTION_MARKER (las primeras palabras del primer párrafo de la sección). No se ha escrito nada."; exit 1 ;; esac
+APARTE=""; HECHO="✓ Parte reescrita, con control de cambios"
+if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ Parte nueva, en un Word aparte"; fi
 if python3 "$ROOT/scripts/md2docx.py" "$BORRADOR" "$HI_OUT" \
     --base="$HI_SOURCE" \
     --mode section \
     --section-marker="$SECTION_MARKER" \
-    --section-end="$SECTION_END" ${APARTE:+--aparte} && [ -f "$HI_OUT" ]; then
+    --section-end="$SECTION_END" ${APARTE:+--aparte} ${APARTE:+--capitulo} ${APARTE:+"$CHAPTER"} && [ -f "$HI_OUT" ]; then
   [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "${BORRADOR:?}"   # el borrador solo se borra si el Word ha salido
   printf '%s: %s\n' "$HECHO" "$HI_OUT"
-  [ -n "$APARTE" ] && printf 'The manuscript is not touched: %s\n' "$HI_SOURCE"
+  [ -n "$APARTE" ] && printf 'Tu manuscrito no se ha tocado: %s\n' "$HI_SOURCE"
 else
   echo "✗ No se ha podido crear el Word: el texto sigue en $BORRADOR"
 fi
@@ -443,7 +463,7 @@ the chapter. Left empty, it stops.
 Write the new fragment with the same checklist to the `Draft:` path. Then convert it and record the invocation — one block (estimate `_AWOS_TOK_IN`/`_AWOS_TOK_OUT` ≈ words × 1.33 before running it):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -464,15 +484,15 @@ fi
 echo "Borrador usado: $BORRADOR"
 # One chapter per file: first words of the paragraph it goes after, or FIN.
 AFTER=""
-APARTE=""; HECHO="✓ Fragment inserted with track changes"
-if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ New fragment, in its own Word"; fi
+APARTE=""; HECHO="✓ Fragmento añadido, con control de cambios"
+if [ "${HI_MODE:-}" != chapters ]; then APARTE=1; HECHO="✓ Fragmento nuevo, en un Word aparte"; fi
 if python3 "$ROOT/scripts/md2docx.py" "$BORRADOR" "$HI_OUT" \
     --base="$HI_SOURCE" \
     --mode insert \
-    --after="$AFTER" ${APARTE:+--aparte} && [ -f "$HI_OUT" ]; then
+    --after="$AFTER" ${APARTE:+--aparte} ${APARTE:+--capitulo} ${APARTE:+"$CHAPTER"} && [ -f "$HI_OUT" ]; then
   [ -z "${HI_CONSERVAR_MD:-}" ] && rm -f "${BORRADOR:?}"   # el borrador solo se borra si el Word ha salido
   printf '%s: %s\n' "$HECHO" "$HI_OUT"
-  [ -n "$APARTE" ] && printf 'The manuscript is not touched: %s\n' "$HI_SOURCE"
+  [ -n "$APARTE" ] && printf 'Tu manuscrito no se ha tocado: %s\n' "$HI_SOURCE"
 else
   echo "✗ No se ha podido crear el Word: el texto sigue en $BORRADOR"
 fi
@@ -539,7 +559,7 @@ manuscript (in Spanish: «en este sentido», «cabe señalar que», «no solo…
 ### Option: objective score with ai-parser
 Run it on the draft, after writing it and before the save block.
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$HOME/.humanink}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS" --modo-suelto)"
 CARPETA="$(python3 "$ROOT/scripts/hi-capitulos.py" "$FOLDER" --libro)"; CARPETA="${CARPETA:-$FOLDER}"
@@ -600,9 +620,11 @@ Track changes: ✅ — open the Word and accept or reject them (Review tab)
 
 ---
 
-## Character state (Layer 1 — silent, without asking)
+## Character state (Layer 1 — the continuity note)
 
-After saving the chapter, update `estado-personajes.md` in the project folder
+After saving the chapter, update HumanInk's internal continuity note. It is not one of the author's
+documents: it lives in the hidden `.humanink/` folder. Get its path with
+`python3 "$ROOT/scripts/hi-libre.py" interno "$DEST" estado-personajes.md`
 (create it with header `<!-- schema: 1 -->` if it does not exist). One section per chapter, only
 first-level characters that appear in it:
 
@@ -612,8 +634,10 @@ first-level characters that appear in it:
 |---|---|---|---|---|
 ```
 
-It is a monitor record, not a query: write it without asking for approval and do not mention it
-unless you detect a contradiction with the previous state (then flag it as
+It is a monitor record, not a query: write it without asking for approval. The first time in a
+project, tell the author in one line, in Spanish: «Llevo una nota de continuidad interna (quién sabe
+qué, cómo está cada personaje) para no contradecirme; no tienes que hacer nada con ella.» After that,
+do not mention it unless you detect a contradiction with the previous state (then flag it as
 Editor advice, ignorable). The deep review remains `/humanink:coach --bible-delta`.
 
 ---

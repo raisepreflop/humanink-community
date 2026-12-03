@@ -22,7 +22,7 @@ CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
 # The Literary Agent replaces this list with the publishers for the project's genre,
 # ordered by priority (High = best catalog match + accepts new authors)
 # Columns: (Publisher, Group, Genres, Contact type, Email/URL, Priority)
-# HumanInk COMPLETES THIS LIST based on biblia.md and the market analysis
+# HumanInk COMPLETES THIS LIST based on the bible and the market analysis
 ROWS = [
     # PLACEHOLDER — replace with the publishers suitable for the genre
 ]

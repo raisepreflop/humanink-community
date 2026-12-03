@@ -21,6 +21,9 @@ propio plugin (`md2docx.py --read`: los cambios pendientes aceptados, las imáge
                                                        («Mi Novela-v3.docx» → «mi-novela-v3»)
     hi-manuscrito.py <carpeta|fichero> --medir        las cifras de CADA Word del libro, una línea por
                                                        fichero, con sus cambios sin aceptar, y el total
+    hi-manuscrito.py <carpeta|fichero> --aviso        solo el aviso de libro grande (más de 120.000
+                                                       palabras), o nada: para los flujos que leen el
+                                                       libro entero por su cuenta (2-dic-2026)
 
 `--a` es lo normal para un libro entero: una novela son 400.000 letras, y una salida así no cabe
 en la respuesta de un comando (se corta, o queda en un fichero aparte que nadie lee). Guardado en
@@ -31,6 +34,7 @@ sin manuscrito leía el .txt que había dejado OTRO libro horas antes. Y sin man
 nombre antiguo, para que no quede nada que leer por error.
 """
 import hashlib
+import time
 import importlib.util
 import os
 import re
@@ -83,6 +87,16 @@ def _motor():
     return m
 
 
+def _recuento():
+    """El recuento común de palabras y de párrafos (`hi-recuento.py`), el mismo para todo el plugin."""
+    if "_RECUENTO" not in globals():
+        spec = importlib.util.spec_from_file_location("hi_recuento", os.path.join(AQUI, "hi-recuento.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        globals()["_RECUENTO"] = m
+    return globals()["_RECUENTO"]
+
+
 # Lo que se puede sumar entre capítulos. Una media, una mediana o un porcentaje, no: el total no los da.
 SUMABLES = (("palabras", "palabras"), ("parrafos", "párrafos"),
             ("cortes_de_escena", "cortes de escena"), ("frases", "frases"))
@@ -99,10 +113,11 @@ def medir(fs):
     """Las cifras de cada fichero y el total, para un libro que va en varios (28-nov-2026).
 
     El plan medía solo el fichero «actual», que con un Word por capítulo es el capítulo 1: sus cifras
-    pasaban por las del libro entero. Las palabras son las del motor, que cuenta por espacios; las del
-    texto que se guarda con `--a` se cuentan de otra manera y pueden variar un poco.
+    pasaban por las del libro entero. Palabras y párrafos son los del recuento común (`hi-recuento.py`:
+    los párrafos, como los cuenta el motor, con vacíos, tablas y cuadros de texto), los mismos que dan
+    `--aviso` y la cabecera del texto guardado con `--a`. El resto (frases, cortes de escena) es del motor.
     """
-    motor = _motor()
+    motor, recuento = _motor(), _recuento()
     suma, autores, medidos, lineas = {}, {}, 0, []
     for f in fs:
         nombre = os.path.basename(f)
@@ -110,7 +125,8 @@ def medir(fs):
             lineas.append(f"  ⚠️ {nombre}: no se mide (solo se miden los Word)")
             continue
         try:
-            m, marcas = motor.metricas(f), dict(motor.D.autores(f))
+            m, marcas = dict(motor.metricas(f)), dict(motor.D.autores(f))
+            m["palabras"], m["parrafos"] = recuento.palabras_docx(f), recuento.parrafos(f)
         except Exception as e:
             lineas.append(f"  ⚠️ {nombre}: no lo he podido medir ({type(e).__name__})")
             continue
@@ -145,7 +161,8 @@ def slug(ruta):
 
 
 def palabras(t):
-    return len(re.findall(r"\w+", t))
+    """Las palabras de un texto: el recuento común de HumanInk (scripts/hi-recuento.py)."""
+    return _recuento().palabras(t)
 
 
 def muestra(t, n, trozos=3):
@@ -195,6 +212,11 @@ def main(argv):
     if "--medir" in resto:
         print(medir(fs) if fs else f"⚠️ NO HAY MANUSCRITO que medir en «{ruta}». Díselo al autor y pídele la ruta del libro.")
         return 0
+    if "--aviso" in resto:
+        grande = aviso_grande(sum(palabras(texto(f)) for f in fs)) if fs else ""
+        if grande:
+            print(grande)
+        return 0
     n = None
     if "--muestra" in resto:
         i = resto.index("--muestra")
@@ -231,9 +253,14 @@ def main(argv):
         print()
         print(cabeza)
         return 0
-    os.makedirs(os.path.dirname(os.path.abspath(destino)), exist_ok=True)
+    carpeta = os.path.dirname(os.path.abspath(destino))
+    os.makedirs(carpeta, mode=0o700, exist_ok=True)
+    barrer_copias(carpeta)
     cuerpo = partir_lineas(cuerpo)
-    with open(destino, "w", encoding="utf-8") as h:
+    # El libro entero en /tmp: solo lo puede leer el usuario (UAT 2.4.0: quedaba a la vista de todos).
+    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(destino, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as h:
         h.write(cuerpo + "\n")
     print(cabeza)
     # Se cuenta lo que se va a leer (con --muestra, la muestra), no el libro del que sale.
@@ -260,6 +287,28 @@ def partir_lineas(t, maximo=1500):
             linea = linea[corte:].lstrip()
         salida.append(linea)
     return "\n".join(salida)
+
+
+def barrer_copias(carpeta, horas=24):
+    """Borra las copias del libro («manuscrito-*») de más de un día que dejaron otras lecturas.
+
+    Cada informe guarda el texto entero del libro en /tmp para leerlo por tramos, y ahí se quedaba.
+    Solo se tocan las nuestras («manuscrito-*.txt»); lo demás de la carpeta no.
+    """
+    limite = time.time() - horas * 3600
+    try:
+        nombres = os.listdir(carpeta)
+    except OSError:
+        return
+    for n in nombres:
+        if not (n.startswith("manuscrito-") and n.endswith(".txt")):
+            continue
+        f = os.path.join(carpeta, n)
+        try:
+            if os.path.isfile(f) and os.path.getmtime(f) < limite:
+                os.remove(f)
+        except OSError:
+            pass
 
 
 def con_huella(destino, ruta):

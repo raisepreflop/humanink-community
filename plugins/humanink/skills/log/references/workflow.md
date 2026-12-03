@@ -9,7 +9,7 @@ The user has written: $ARGUMENTS
 The two recorder/generator scripts ship with the plugin. Copy them into `~/.awos` (idempotent):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 mkdir -p ~/.awos/logs
@@ -24,7 +24,7 @@ echo "✓ logging infrastructure installed"
 ## 2. Generate the system log and show it
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 echo "$ARGUMENTS" | grep -qi -- "--reset" && : > ~/.awos/logs/awos-usage.jsonl && echo "(log reset)"
 "$PYTHON" ~/.awos/awos-dashboard.py          # writes ~/.awos/logs/dashboard.html

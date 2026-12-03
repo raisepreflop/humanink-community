@@ -74,7 +74,8 @@ ROMANO = re.compile(r"(?:c|xc|l?x{0,3}|xl)(?:ix|iv|v?i{0,3})$")
 
 # --- Versiones, copias y documentos que no son el libro -----------------------------------------------
 VERSION = re.compile(r"[\s._-]+v([0-9]+)", re.I)          # «cap-01-v2», «Capítulo 1 v2», «cap_01_v2»
-ARREGLADO = re.compile(r"[\s._-]+(?:corregid|humanizad)[oa]s?(?:\s*\([0-9]+\))?$", re.I)
+# Repetible: «cap-01-corregido-humanizado» es el capítulo 1 corregido y luego humanizado, no otro capítulo.
+ARREGLADO = re.compile(r"(?:[\s._-]+(?:corregid|humanizad)[oa]s?(?:\s*\([0-9]+\))?)+$", re.I)
 # La segunda corrección y el segundo humanizado se llaman « (2)» para no pisar el primero: no son copias.
 # (Desde el 2: HumanInk no escribe « (1)», eso es una descarga repetida.)
 SEGUNDA_VUELTA = re.compile(r"(?:corregid|humanizad)[oa]s?\s*\((?:[2-9]|[1-9][0-9]+)\)$", re.I)
@@ -422,6 +423,29 @@ USO = ("Uso: hi-capitulos.py <capitulos/> [--siguiente <capítulo> | --pedido <c
        "     hi-capitulos.py <carpeta del libro> --vigentes    (la lista de ficheros, por la entrada)")
 
 
+def aviso_arreglado(ruta):
+    """Si el Word de partida es el que dejó el corrector o el humanizador, se dice (UAT 2.4.0: el escritor
+    fantasma partió del «-corregido.docx», con cambios sin aceptar, sin avisar). Se lee como si se aceptaran."""
+    nombre = os.path.basename(ruta)
+    base = os.path.splitext(nombre)[0]
+    if not ARREGLADO.search(base):
+        return
+    quien = "el humanizador" if re.search(r"humanizad", base, re.I) else "el corrector"
+    pendientes = False
+    try:
+        import zipfile
+        with zipfile.ZipFile(ruta) as z:
+            xml = z.read("word/document.xml")
+        pendientes = b"<w:ins " in xml or b"<w:del " in xml
+    except (OSError, KeyError, ValueError, Exception):
+        pass
+    if pendientes:
+        di(f"ℹ️  Parto de «{nombre}», el Word que dejó {quien}. Tiene cambios sin aceptar: lo leo como si los "
+           "aceptaras todos. Díselo al autor en una línea; si quiere partir del Word de antes, que te diga cuál.")
+    else:
+        di(f"ℹ️  Parto de «{nombre}», el Word que dejó {quien}. Díselo al autor en una línea.")
+
+
 def main(args):
     orden = args[1] if len(args) > 1 else ""
     cuantos = {"": 1, "--siguiente": 3, "--pedido": 3, "--version-de": 2, "--texto-aparte": 3, "--donde": 2,
@@ -452,6 +476,7 @@ def main(args):
                    "quiere partir.",
                    f"    Si es de {os.path.basename(ruta)}, lo nuevo se guardará en {os.path.basename(destino)}, "
                    "y las versiones que ya hay no se tocan.")
+            aviso_arreglado(ruta)
             for linea in (f"MODE={modo}", f"SOURCE={ruta}", f"OUT={destino}"):
                 fuera(linea)
             return 0
@@ -463,6 +488,8 @@ def main(args):
         return 0 if claro(caps, args[2]) else CUAL
     if orden:
         fichero, destino = siguiente(ruta, caps, args[2])
+        if fichero:
+            aviso_arreglado(fichero if os.path.isabs(fichero) else os.path.join(ruta, fichero))
         fuera(f"SOURCE={fichero}")
         fuera(f"OUT={destino}")
     else:

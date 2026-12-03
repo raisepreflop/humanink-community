@@ -1,29 +1,11 @@
-# HumanInk Community — versión 2.4.0-club
+# HumanInk Community — versión 2.4.1-club
 
 Esta es la edición **Community** de HumanInk para miembros de Mientras Escribimos.
 Aquí tienes, en claro, **qué incluye** y **qué no** — para que sepas exactamente qué has instalado.
 
-> **Versión:** `2.4.0-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
+> **Versión:** `2.4.1-club` · la edición del Club tiene numeración propia desde la 2.2.0; el sufijo
 > `-club` la identifica. Para recibir una versión nueva, pulsa **Sincronizar** en el marketplace
 > y abre un chat nuevo.
-
-## Qué cambia en esta versión
-
-- **Informe integrado** (`/humanink:integrado`): lectura profesional con las arañas del estilo, lector beta, editor de mesa, editor de estilo y análisis de mercado, seguidos, y un Word que los junta. Tarda más de una hora, el informe es largo y gasta muchos tokens: avisa antes y espera tu sí.
-- **Guion de escenas** (`/humanink:guion-escenas`): de la biblia de tu libro al plan escena a escena, con una ficha por escena. No escribe tu libro.
-- **Verificar escena** (`/humanink:verificar-escena`): la escena que acabas de escribir, contra su ficha y contra la biblia, con citas de tu propio texto.
-- **Llegan a la edición del Club** el plan de reescritura por fases y escenas (`/humanink:plan`), la limpieza previa (`/humanink:fase0`), la ejecución de cada pasada con cambios marcados (`/humanink:pasada`) y la bitácora (`/humanink:bitacora`).
-- El corrector deja las correcciones como cambios marcados en un Word nuevo, para aceptarlas o rechazarlas. No corrige las notas al pie ni el texto que está dentro de enlaces, campos o cambios sin aceptar.
-- Los informes preguntan qué libro es y se adaptan a novela, ensayo, relatos o guion. Casi todos leen el manuscrito entero; el de mercado, una muestra. En lectura, beta, editor, estilo, mercado e integrado, las citas entre «comillas españolas» de cuatro palabras o más se comprueban contra tu libro: si una no está, no sale el Word.
-- Con un libro de más de 120.000 palabras, los informes de lectura, beta, editor, estilo e integrado y el plan tienen la orden de avisarte antes: gasta mucho de tu cuota y puede que no quepa en una sola conversación.
-- Los informes de lectura, beta, editor y estilo, el coach, el plan, las pasadas y el escritor fantasma vuelven a ver tu biblia y tu guía de estilo cuando las tienes en Word. Antes un informe podía darlas por inexistentes teniéndolas en la carpeta.
-- El escritor fantasma, si tienes un Word por capítulo, reescribe o inserta sobre una copia con tu formato y deja los cambios marcados; antes hacía un documento nuevo solo con el texto y se perdían cursivas, títulos y tablas. Si el capítulo tiene tablas, no lo reescribe y te lo dice. Con el libro entero en un solo Word te entrega el texto nuevo en un Word aparte, para que lo pegues, y no toca tu manuscrito.
-- En la maquetación cada capítulo abre en página derecha y el lomo se calcula con las páginas del PDF final.
-- Menos sustos con tus ficheros: el corrector, el plan, las pasadas, la fase cero, la bitácora, el escritor fantasma, la portada de ebook, el guion de vídeo, los informes, el humanizador y el Word de revisión del maquetador ya no escriben encima de lo que hubiera. Y si trabajas desde una versión antigua, la nueva ya no toma el número de una que ya existe.
-- Los capítulos sueltos se encuentran mejor: antes alguno podía quedarse fuera sin avisar (por ejemplo, si en su carpeta había ficheros sin «-v1» en el nombre), o colarse una copia o el fichero temporal de Word.
-- El verificador de versiones detecta además comentarios mal enlazados y campos sin cerrar, que hacen que Word dé el fichero por dañado.
-- **Revisa tus códigos BISAC.** El analista de mercado traía una lista con muchos códigos equivocados (36 de los 51 de ficción), también en la versión anterior. Ya no hay listas fijas: las categorías van en palabras y el código solo aparece si se ha consultado en el momento. Si usaste un código de un informe anterior, o uno que te diera el copywriter, compruébalo en bisg.org.
-- La comunidad ya figura con su nombre, Mientras Escribimos.
 
 ## Lo que incluye
 

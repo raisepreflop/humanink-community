@@ -1,6 +1,6 @@
 # HumanInk Community
 
-`v2.4.0-club`
+`v2.4.1-club`
 
 **The editorial suite for Mientras Escribimos members.**
 

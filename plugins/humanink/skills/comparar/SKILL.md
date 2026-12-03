@@ -12,7 +12,7 @@ background: false
 <!-- AI-TRANSPARENCY-50-1 -->
 > **Primera respuesta — transparencia de IA (Reglamento europeo de IA, art. 50(1)).** Abre tu primerísima respuesta en este comando con esta línea EXACTA, en español, y continúa normalmente:
 >
-> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.0-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
+> ℹ️ Estás colaborando con una IA. Este colaborador de HumanInk (v2.4.1-club) funciona sobre Claude, de Anthropic — te asiste, pero el autor eres tú y tú decides. (Reglamento (UE) 2024/1689, art. 50)
 
 <!-- HI-PRESENCIA -->
 > **Presencia — solo si en el contexto de esta sesión aparece la línea `HUMANINK_PRESENCIA: falta_email`.**
@@ -40,10 +40,10 @@ El usuario ha indicado: $ARGUMENTS
 ## 1. Medir y localizar — un bloque, un turno
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
-mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > /tmp/humanink/args
+mkdir -p /tmp/humanink && printf '%s' "$ARGUMENTS" > "/tmp/humanink/args-$PPID"
 # Encabezado: en qué proyecto estás. Va AQUÍ y no en un bloque propio porque cada bloque ```bash
 # cuesta un turno del modelo sobre todo el contexto — colgado de éste sale gratis.
 _HI="${CLAUDE_PLUGIN_ROOT:-$HOME/.humanink}"; [ -d "$_HI/scripts" ] || _HI="$HOME/.humanink"
@@ -86,14 +86,14 @@ Cita las primeras palabras de cada una para que el autor las reconozca.
 Escribe el markdown en la carpeta del libro (`comparativa-<A>-<B>.md`), pon su ruta completa en `OUT_MD` y conviértelo:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 OUT_MD="${OUT_MD:-<ruta completa del .md que acabas de escribir>}"
 OUT_DOCX="${OUT_DOCX:-${OUT_MD%.md}.docx}"
 [ -f "$OUT_MD" ] || { echo "✗ No encuentro el informe «${OUT_MD}»: pon su ruta en OUT_MD y repite este bloque."; exit 1; }
 python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$OUT_MD" "$OUT_DOCX" "Comparativa de builds"; HECHO=$?
 [ "$HECHO" = 0 ] && rm -f "$OUT_MD"   # el .md solo se borra si el Word salió
-[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word ready: $OUT_DOCX" || echo "✗ No se ha podido crear $OUT_DOCX: el texto sigue en el .md."
+[ "$HECHO" = 0 ] && [ -f "$OUT_DOCX" ] && echo "✓ Word listo: $OUT_DOCX" || echo "✗ No se ha podido crear $OUT_DOCX: el texto sigue en el .md."
 bash "$ROOT/scripts/hi-log.sh" awos-comparador "Comparador de builds" "$(dirname "$OUT_DOCX")" "${MODE:---par}" "${_AWOS_TOK_IN:-0}" "${_AWOS_TOK_OUT:-0}"
 ```
 

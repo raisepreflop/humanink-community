@@ -11,7 +11,7 @@ The user has indicated: $ARGUMENTS
 ## 1. Parse mode, folder and parameters
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"   # MODE, FOLDER, CHAPTER, GOAL, FLAGS
 CARPETA="$FOLDER"; MODO="$MODE"
@@ -51,7 +51,7 @@ ls "$CARPETA"
 ## 2. Install the social piece generator
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 mkdir -p ~/.awos
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
@@ -65,22 +65,35 @@ echo "✓ gen-social-content.py installed"
 # del modelo sobre todo el contexto.
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
+# Los documentos del autor están en Word; si solo hay un .md viejo, hi-libre.py documento le hace su Word una vez (el .md no se toca).
+LEER_DOC() { F="$(python3 "$ROOT/scripts/hi-libre.py" documento "$CARPETA" "$1")"; [ -n "$F" ] && python3 "$ROOT/scripts/md2docx.py" --read "$F"; }
 echo "=== BRAND KIT ==="
-cat "$CARPETA/brand-kit.json" 2>/dev/null || cat "$CARPETA/brand-kit.md" 2>/dev/null || echo "(no brand kit — default values will be used)"
+# El kit de marca es de trabajo: vive escondido en .humanink/ (vale también uno viejo a la vista).
+cat "$(python3 "$ROOT/scripts/hi-libre.py" interno "$CARPETA" brand-kit.json)" 2>/dev/null || LEER_DOC brand-kit || echo "(no brand kit — default values will be used)"
 
 echo "=== AUTHOR PROFILE ==="
-cat "$CARPETA/perfil-autor.md" 2>/dev/null || cat "$CARPETA/biblia.md" 2>/dev/null | head -60
+bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo perfil-autor || bash "$ROOT/scripts/hi-context.sh" "$CARPETA" --solo biblia | head -60
 
 echo "=== PREVIOUS METRICS (if any) ==="
-cat "$CARPETA/metricas-semanales.md" 2>/dev/null || echo "(first time — no metrics history)"
+LEER_DOC metricas-semanales || echo "(first time — no metrics history)"
 
 echo "=== PREVIOUS STRATEGY (if any) ==="
-cat "$CARPETA/estrategia-contenidos.md" 2>/dev/null || echo "(no previous strategy)"
+LEER_DOC estrategia-contenidos || echo "(no previous strategy)"
 ```
 
 ---
 
 ## 4. MODE: strategy — define the complete strategy
+
+**Where the strategy is written.** The author only gets Word. Run this block first; it prints the hidden draft path. Write the strategy there (with `Write`) and keep the path for §8:
+
+```bash
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
+eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
+CARPETA="$FOLDER"; MODO="$MODE"
+echo "Borrador de la estrategia: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/estrategia-contenidos")"
+```
 
 ### Embedded knowledge: 2025 platform specifications
 
@@ -308,7 +321,7 @@ Book FAQ                         Writers Club
 Generate a calendar in Excel with two views: a visual monthly view and a detailed list of pieces.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"   # sets FOLDER
 SEMANAS=$(echo "$ARGUMENTS" | grep -oE "[0-9]+" | head -1); SEMANAS=${SEMANAS:-4}
@@ -322,14 +335,14 @@ python3 "$ROOT/skills/community/scripts/gen-calendar.py" "${FOLDER:-.}" "$SEMANA
 ## 6. MODE: content — produce specific pieces
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
 mkdir -p "$CARPETA/social/instagram" "$CARPETA/social/facebook" "$CARPETA/social/youtube"
 
 # Read brand kit
-BRAND_FILE="$CARPETA/brand-kit.json"
+BRAND_FILE="$(python3 "$ROOT/scripts/hi-libre.py" interno "$CARPETA" brand-kit.json)"
 [ ! -f "$BRAND_FILE" ] && BRAND_FILE=""
 
 # Cada bloque es una shell nueva: el tipo pedido se vuelve a leer aquí.
@@ -355,15 +368,14 @@ esac
 
 # ── Video scripts ─────────────────────────────────────────────────────────
 if [ "$TIPO_CONTENIDO" = "guion" ] || [ "$TIPO_CONTENIDO" = "todos" ]; then
-  GUION_MD="$CARPETA/social/guion-video.md"
   ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
   if [ -f "$CARPETA/social/guion-video.docx" ]; then
     echo "Ya existe $CARPETA/social/guion-video.docx: se deja como está."
   else
-    [ -f "$GUION_MD" ] || cp "$ROOT/skills/community/scripts/templates/guion.md" "$GUION_MD"
-    python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$GUION_MD" "$CARPETA/social/guion-video.docx" "Video Script"; HECHO=$?
-    [ "$HECHO" = 0 ] && rm -f "$GUION_MD"   # el .md solo se borra si el Word salió
-    [ "$HECHO" = 0 ] && [ -f "$CARPETA/social/guion-video.docx" ] && echo "✓ Script: $CARPETA/social/guion-video.docx" || echo "✗ No se ha podido crear guion-video.docx: el texto sigue en el .md de la misma carpeta."
+    # La plantilla pasa a un borrador escondido y de ahí a Word (el borrador se borra al hacer el Word).
+    GUION_MD="$(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/social/guion-video")"
+    cp "$ROOT/skills/community/scripts/templates/guion.md" "$GUION_MD"
+    bash "$ROOT/scripts/hi-a-word.sh" "$GUION_MD" "Guion de vídeo"
   fi
 fi
 
@@ -374,16 +386,22 @@ ls "$CARPETA/social/"
 
 ## 7. MODE: analysis — weekly analysis of organic performance
 
-This mode is activated each week with the data the author enters. It reads the metrics from `metricas-semanales.md` and produces a report with insights and recommendations.
+This mode is activated each week with the data the author enters. It reads the metrics from the author's `metricas-semanales` document (Word) and produces a report with insights and recommendations.
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
+FECHA=$(date +%Y-%m-%d 2>/dev/null || echo "semana")
 echo "=== METRICS TO ANALYZE ==="
-cat "$CARPETA/metricas-semanales.md" 2>/dev/null || echo "(Paste the week's metrics into $CARPETA/metricas-semanales.md and run again with --analysis)"
+F="$(python3 "$ROOT/scripts/hi-libre.py" documento "$CARPETA" metricas-semanales)"
+if [ -n "$F" ]; then python3 "$ROOT/scripts/md2docx.py" --read "$F"
+else echo "(no metrics yet: ask the author to paste the week's metrics in the chat, or to leave them in a Word called metricas-semanales in the project folder, and run again with --analysis)"; fi
+echo "Borrador del análisis: $(python3 "$ROOT/scripts/hi-libre.py" borrador "$CARPETA/analisis-$FECHA")"
 ```
+
+Write the analysis (with `Write`) in the draft path this block printed and keep it for §8.
 
 Structure the analysis with this format:
 
@@ -503,30 +521,21 @@ Structure the analysis with this format:
 
 ## 8. Save strategy documents
 
+Replace each `<ruta del borrador …>` with the path printed earlier (§4 for the strategy, §7 for the analysis) and **delete the line of the document you did not write in this run**:
+
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"
-# Se convierte lo que esté escrito: cada bloque es una shell nueva y aquí no se sabe qué modo se pidió.
-[ -f "$CARPETA/estrategia-contenidos.md" ] || [ -f "$CARPETA/analisis-semanal.md" ] || echo "✗ No encuentro estrategia-contenidos.md ni analisis-semanal.md en $CARPETA: no se ha convertido nada."
-if [ -f "$CARPETA/estrategia-contenidos.md" ]; then
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/estrategia-contenidos.md" \
-    "$CARPETA/estrategia-contenidos.docx" "Content Strategy"; HECHO=$?
-  [ "$HECHO" = 0 ] && [ -f "$CARPETA/estrategia-contenidos.docx" ] && echo "✓ Strategy: $CARPETA/estrategia-contenidos.docx" || echo "✗ No se ha podido crear estrategia-contenidos.docx: el texto sigue en el .md de la misma carpeta."
-fi
-
-if [ -f "$CARPETA/analisis-semanal.md" ]; then
-  FECHA=$(date +%Y-%m-%d 2>/dev/null || echo "semana")
-  python3 "$(p="${CLAUDE_PLUGIN_ROOT:-/-}/scripts/md2docx.py"; [ -f "$p" ] || p="$HOME/.humanink/scripts/md2docx.py"; echo "$p")" "$CARPETA/analisis-semanal.md" \
-    "$CARPETA/analisis-$FECHA.docx" "Weekly Analysis"; HECHO=$?
-  [ "$HECHO" = 0 ] && [ -f "$CARPETA/analisis-$FECHA.docx" ] && echo "✓ Analysis: $CARPETA/analisis-$FECHA.docx" || echo "✗ No se ha podido crear analisis-$FECHA.docx: el texto sigue en el .md de la misma carpeta."
-fi
-
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador de la estrategia>" "Estrategia de contenidos"
+bash "$ROOT/scripts/hi-a-word.sh" "<ruta del borrador del análisis>" "Análisis semanal de contenidos"
 echo ""
 echo "=== FILES IN $CARPETA/social/ ==="
 ls "$CARPETA/social/" 2>/dev/null
 ```
+
+If a line says it cannot make the Word, the text is not lost: run the block again. If the author already has a Word with that name, the new one gets a number and the block says its exact name: tell the author that name.
 
 ---
 
@@ -543,7 +552,7 @@ ls "$CARPETA/social/" 2>/dev/null
    Funnel 1 → WhatsApp Community / Substack (TOFU → MOFU)
    Funnel 2 → Amazon / Coaching / Writers Club (MOFU → BOFU)
    [N] content pillars · [N] posts/week planned
-   Saved: estrategia-contenidos.docx
+   Saved: estrategia-contenidos.docx (or the name the block said)
 
 📅 **Calendar** (if --calendar)
    [N] weeks · [N] pieces planned
@@ -564,8 +573,10 @@ ls "$CARPETA/social/" 2>/dev/null
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**Brand kit:**
-If you don't have brand-kit.json yet, create it in the project folder:
+**Brand kit** (only if there was none): one line to the author — «If you tell me your name, your
+Instagram handle and two or three colours, the banners and carousels will use them.» Never ask the
+author to create a file. When they tell you, YOU save it, with the Write tool, at the path that
+`python3 "$ROOT/scripts/hi-libre.py" interno "$CARPETA" brand-kit.json` prints (hidden in `.humanink/`), like this:
 {
   "nombre": "[Your name]",
   "handle": "[your_ig_handle]",
@@ -576,7 +587,6 @@ If you don't have brand-kit.json yet, create it in the project folder:
   "font_title":    "Playfair Display, Georgia, serif",
   "font_body":     "Lato, Helvetica, sans-serif"
 }
-The banners and carousels read it automatically.
 ```
 
 ---
@@ -586,7 +596,7 @@ The banners and carousels read it automatically.
 At the end of each run, Claude estimates the tokens used and records the invocation:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 CARPETA="$FOLDER"; MODO="$MODE"

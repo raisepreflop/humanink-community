@@ -566,7 +566,30 @@ class NoSePuede(Exception):
 
 _FILA_DE_TABLA = re.compile(r"^\s*\|.+\|\s*$")
 _SEPARADOR_DE_ESCENA = re.compile(r"(?:\*\s*){3,}|(?:[•·]\s*){3,}|-{3,}|—{3,}|_{3,}|~{3,}|⁂|◆+|#")
-_MARCAS_MD = (r"\*\*(.+?)\*\*", r"~~(.+?)~~", r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"`([^`]+)`")
+# Las marcas de Markdown de una línea del borrador. Las cursivas y negritas se quedan en el Word del
+# autor (2-dic-2026): una cursiva de la novela es suya, no adorno. Lo tachado y el código, solo el texto.
+_MARCA_MD = re.compile(r"\*\*\*(?P<bi>.+?)\*\*\*"
+                       r"|\*\*(?P<b>.+?)\*\*"
+                       r"|(?<!\*)\*(?!\s)(?P<i>.+?)(?<!\s)\*(?!\*)"
+                       r"|(?<!\w)_(?!\s)(?P<u>.+?)(?<!\s)_(?!\w)"
+                       r"|~~(?P<s>.+?)~~"
+                       r"|`(?P<c>[^`]+)`")
+_FORMA_MD = {"bi": {"i", "b"}, "b": {"b"}, "i": {"i"}, "u": {"i"}, "s": set(), "c": set()}
+
+
+def _tramos_md(s, forma=frozenset()):
+    """[(texto, {"i", "b"})] de una línea con marcas de Markdown, en orden: juntos dan el texto llano."""
+    tramos, pos = [], 0
+    for m in _MARCA_MD.finditer(s):
+        if m.start() > pos:
+            tramos.append((s[pos:m.start()], forma))
+        g = m.lastgroup
+        dentro = forma | _FORMA_MD[g]
+        tramos.extend([(m.group(g), dentro)] if g == "c" else _tramos_md(m.group(g), dentro))
+        pos = m.end()
+    if pos < len(s):
+        tramos.append((s[pos:], forma))
+    return tramos
 
 
 def _clave(texto):
@@ -575,15 +598,16 @@ def _clave(texto):
 
 
 def _parrafos_del_borrador(md):
-    """[(texto, es_título)] en texto llano: en el Word del autor no entran marcas de Markdown (las
-    negritas y cursivas se quedan fuera; el formato lo pone su documento)."""
+    """[(texto, es_título, tramos)]: el texto llano, sin marcas de Markdown, y sus `_tramos_md`, para
+    que las cursivas y negritas del borrador entren como cursivas y negritas del Word (2-dic-2026).
+    El resto del formato lo pone el documento del autor."""
     salida = []
     for linea in md.split('\n'):
         s = linea.strip()
         if not s or s.startswith('```'):
             continue
         if _SEPARADOR_DE_ESCENA.fullmatch(s) and s != '#':
-            salida.append(('***', False))
+            salida.append(('***', False, None))
             continue
         if _FILA_DE_TABLA.match(s):
             raise NoSePuede("El borrador trae una tabla (líneas con «|») y no sé meter tablas marcadas "
@@ -593,10 +617,10 @@ def _parrafos_del_borrador(md):
             s = s.lstrip('#').strip()
         elif s == '>' or s.startswith('> '):
             s = s[1:].strip()
-        for patron in _MARCAS_MD:
-            s = re.sub(patron, r"\1", s)
+        tramos = _tramos_md(s)
+        s = "".join(t for t, _ in tramos)
         if s:
-            salida.append((s, titulo))
+            salida.append((s, titulo, tramos))
     if not salida:
         raise NoSePuede("El borrador está vacío.")
     return salida
@@ -742,13 +766,15 @@ def _centrar(motor, ppr):
         ppr.insert(next((k for k, h in enumerate(ppr) if h.tag in detras), len(ppr)), nuevo)
 
 
-def _insertar(motor, ancla, textos, contador, antes=False, formato=None, separador=None):
+def _insertar(motor, ancla, textos, contador, antes=False, formato=None, separador=None, tramos=None):
     """Párrafos nuevos marcados como insertados junto a `ancla`, con el estilo y la letra de
     `formato` o, si no se dice otro, los de la propia `ancla`. Un separador de escena («***») toma
-    los de `separador`, el del autor; si su Word no tiene ninguno, va centrado y sin sangría."""
+    los de `separador`, el del autor; si su Word no tiene ninguno, va centrado y sin sangría.
+    `tramos`, uno por texto (ver `_tramos_md`): dónde va cursiva o negrita."""
     motor.op_insertar_despues(ancla, textos, TRACK_AUTHOR, True, contador, antes=antes)
+    tramos = list(tramos) if tramos else [None] * len(textos)
     nuevo = ancla
-    for texto in (reversed(textos) if antes else textos):
+    for texto, partes in (reversed(list(zip(textos, tramos))) if antes else zip(textos, tramos)):
         nuevo = nuevo.getprevious() if antes else nuevo.getnext()
         ppr = nuevo.find(motor.w("pPr"))
         es_separador = texto == "***"
@@ -773,6 +799,35 @@ def _insertar(motor, ancla, textos, contador, antes=False, formato=None, separad
             rpr = run.makeelement(motor.w("rPr"), {})
             rpr.extend(copy.deepcopy(h) for h in letra)
             run.insert(0, rpr)
+        if partes and any(forma for _, forma in partes):
+            _con_cursivas(motor, nuevo.find(f"{motor.w('ins')}/{motor.w('r')}"), partes)
+
+
+def _con_cursivas(motor, run, partes):
+    """Parte el tramo insertado `run` en uno por trozo de `partes`, cada uno con la letra de `run` y,
+    donde toca, cursiva o negrita. Todos siguen dentro de la misma marca de insertado."""
+    w = motor.w
+    padre, sitio = run.getparent(), run.getparent().index(run)
+    base = run.find(w("rPr"))
+    padre.remove(run)
+    for k, (texto, forma) in enumerate(partes):
+        if not texto:
+            continue
+        r = run.makeelement(w("r"), {})
+        rpr = copy.deepcopy(base) if base is not None else r.makeelement(w("rPr"), {})
+        # Orden del esquema: rStyle, rFonts, b, bCs, i, iCs… y después el cuerpo y el idioma.
+        tras = sum(1 for h in rpr if h.tag in (w("rStyle"), w("rFonts")))
+        for marca in ("i", "b"):
+            if marca in forma:
+                rpr.insert(tras, rpr.makeelement(w(marca), {}))
+        if len(rpr):
+            r.append(rpr)
+        t = r.makeelement(w("t"), {})
+        t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t.text = texto
+        r.append(t)
+        padre.insert(sitio, r)
+        sitio += 1
 
 
 def _tachar(motor, p, contador):
@@ -803,6 +858,74 @@ def _tachar(motor, p, contador):
         rpr = ppr.makeelement(motor.w("rPr"), {})
         ppr.append(rpr)
     rpr.insert(0, motor._marca("del", TRACK_AUTHOR, contador))
+
+
+def _cerrar_el_final(motor, cuerpo, contador):
+    """Cuando lo nuevo cae al final del documento, el último salto de párrafo no puede ir marcado: Word no
+    lo puede quitar, y al rechazar todo dejaba una línea vacía y un cambio suelto (visto en Word,
+    3-dic-2026). El salto «nuevo» es entonces el del párrafo de antes, como cuando escribes tú."""
+    w = motor.w
+    bloques = [h for h in cuerpo if h.tag in (w("p"), w("tbl"), w("sdt"))]
+
+    def marca(p, que):
+        return p.find(f"{w('pPr')}/{w('rPr')}/{w(que)}") if p.tag == w("p") else None
+
+    if not bloques or marca(bloques[-1], "ins") is None:
+        return
+    i = len(bloques) - 1
+    while i > 0 and marca(bloques[i - 1], "ins") is not None:
+        i -= 1
+    if i == 0:
+        return
+    antes, primero, ultimo = bloques[i - 1], bloques[i], bloques[-1]
+    if antes.tag != w("p") or antes.find(f"{w('pPr')}/{w('sectPr')}") is not None:
+        return
+
+    def propiedades(p):
+        ppr = p.find(w("pPr"))
+        fuera = (w("rPr"), w("sectPr"), w("pPrChange"))
+        return [copy.deepcopy(h) for h in (ppr if ppr is not None else ()) if h.tag not in fuera]
+
+    def con_ppr(p):
+        ppr = p.find(w("pPr"))
+        if ppr is None:
+            ppr = p.makeelement(w("pPr"), {})
+            p.insert(0, ppr)
+        return ppr
+
+    de_antes = propiedades(antes)
+    marca(ultimo, "ins").getparent().remove(marca(ultimo, "ins"))
+    ppr = con_ppr(antes)
+    rpr = ppr.find(w("rPr"))
+    if rpr is None:
+        rpr = ppr.makeelement(w("rPr"), {})
+        ppr.append(rpr)
+    borrado = rpr.find(w("del"))
+    if borrado is None:  # se queda (inserción): su salto pasa a ser el nuevo
+        rpr.insert(0, motor._marca("ins", TRACK_AUTHOR, contador))
+    else:  # se iba entero: lo primero que entra se escribe dentro de él, detrás de lo tachado
+        rpr.remove(borrado)
+        for h in list(primero):
+            if h.tag != w("pPr"):
+                antes.append(h)
+        for h in list(ppr):
+            if h is not rpr:
+                ppr.remove(h)
+        for k, h in enumerate(propiedades(primero)):
+            ppr.insert(k, h)
+        if primero is ultimo:
+            ultimo = antes
+        else:
+            rpr.insert(0, motor._marca("ins", TRACK_AUTHOR, contador))
+        cuerpo.remove(primero)
+    # Al rechazar todo, el texto de antes se queda con el último salto: que recupere su formato.
+    en_xml = lambda hs: [(h.tag, sorted(h.attrib.items())) for h in hs]
+    if en_xml(propiedades(ultimo)) != en_xml(de_antes):
+        cambio = motor._marca("pPrChange", TRACK_AUTHOR, contador)
+        viejo = cambio.makeelement(w("pPr"), {})
+        viejo.extend(de_antes)
+        cambio.append(viejo)
+        con_ppr(ultimo).append(cambio)
 
 
 def marcar_en_el_word(base, md, salida, modo, marca=None, hasta="", detras=""):
@@ -848,8 +971,9 @@ def marcar_en_el_word(base, md, salida, modo, marca=None, hasta="", detras=""):
         # Detrás de un párrafo de texto manda su formato; detrás de un rótulo, el del texto del libro.
         listas = motor.Listas(base)
         formato = motor._prosa_del_documento(todos, listas) if _es_rotulo(motor, listas, ancla) else None
-        _insertar(motor, ancla, [t for t, _ in nuevos], contador, formato=formato,
-                  separador=_molde_de_separador(motor, listas, [], todos))
+        _insertar(motor, ancla, [t for t, _, _ in nuevos], contador, formato=formato,
+                  separador=_molde_de_separador(motor, listas, [], todos),
+                  tramos=[m for _, _, m in nuevos])
     else:
         if next(cuerpo.iter(w("tbl")), None) is not None:
             raise NoSePuede("Este Word tiene tablas y no sé marcar la reescritura sin arriesgarlas.")
@@ -900,29 +1024,53 @@ def marcar_en_el_word(base, md, salida, modo, marca=None, hasta="", detras=""):
         if formato is None and corrientes:
             formato = corrientes[-1]
         # Primero entra lo nuevo (mientras el molde conserva su formato) y después se tacha.
-        _insertar(motor, prosa[-1] if prosa else trozo[-1], [t for t, _ in nuevos], contador, formato=formato,
-                  separador=_molde_de_separador(motor, listas, trozo, todos))
+        _insertar(motor, prosa[-1] if prosa else trozo[-1], [t for t, _, _ in nuevos], contador, formato=formato,
+                  separador=_molde_de_separador(motor, listas, trozo, todos),
+                  tramos=[m for _, _, m in nuevos])
         if titulo:
             _insertar(motor, cabeza, [titulo], contador, antes=True)
         for p in trozo:
             _tachar(motor, p, contador)
 
+    _cerrar_el_final(motor, cuerpo, contador)
     with tempfile.TemporaryDirectory() as aparte:
         hecho = os.path.join(aparte, "marcado.docx")
-        motor._escribir(base, raiz, hecho)
+        # Con el control de cambios encendido, como el Word del corrector: si el autor sigue
+        # escribiendo encima, lo suyo también queda marcado.
+        motor._activar_track_changes(base, raiz, hecho)
         _entregar(hecho, salida)
     return salida
 
 
-def documento_aparte(base, md, salida, modo, marca=None):
+def nota_donde_va(modo, capitulo="", marca="", fin="", despues=""):
+    """La primera línea del Word aparte: dónde pega el autor este texto en su libro (UAT 2.4.0: no lo decía)."""
+    def corto(t):
+        t = " ".join((t or "").split())
+        return t if len(t) <= 60 else t[:60].rstrip() + "…"
+    cap = f"capítulo {capitulo}" if str(capitulo or "").strip() else "el capítulo que me pediste"
+    if modo == "section":
+        hasta = ("hasta el final del capítulo" if (fin or "").strip().upper() in ("", "FIN")
+                 else f"hasta antes del párrafo que empieza por «{corto(fin)}»")
+        donde = f"{cap}, en lugar de los párrafos que van desde el que empieza por «{corto(marca)}» {hasta}"
+    elif modo == "insert":
+        donde = (f"{cap}, al final" if (despues or "").strip().upper() in ("", "FIN")
+                 else f"{cap}, después del párrafo que empieza por «{corto(despues)}»")
+    else:
+        donde = f"sustituye entero {'el ' if str(capitulo or '').strip() else ''}{cap}"
+    return f"*Dónde va este texto (esta nota no se pega): {donde}.*"
+
+
+def documento_aparte(base, md, salida, modo, marca=None, fin="", despues="", capitulo=""):
     """Con el libro en un solo Word, lo nuevo va en su propio documento y el libro no se toca. De la
-    sección solo se comprueba que lo que el autor señaló exista y sea una sola cosa."""
+    sección solo se comprueba que lo que el autor señaló exista y sea una sola cosa. La primera línea
+    dice dónde va el texto."""
     if not md.strip():
         raise NoSePuede("El borrador está vacío.")
     if modo == "section":
         if not (marca or "").strip():
             raise NoSePuede("Me falta saber qué sección es: dame las primeras palabras de su primer párrafo.")
         _unico(read_docx_text(base).split("\n\n"), marca)
+    md = nota_donde_va(modo, capitulo, marca, fin, despues) + "\n\n" + md
     with tempfile.TemporaryDirectory() as aparte:
         hecho = os.path.join(aparte, "nuevo.docx")
         if crear_con_motor_compartido(md, hecho, libro=True) is None:
@@ -960,6 +1108,8 @@ def read_docx_text(docx_path):
     (`w:del`/`w:delText`) no, y los códigos de campo (`w:instrText`, el índice) tampoco. Un párrafo
     por bloque, separados por una línea en blanco.
 
+    Una tabla sale como una tabla de texto, una fila por línea («| a | b |»).
+
     Cada imagen incrustada sale como «[imagen incrustada]» (4-nov-2026): sin marca, el pie de una
     infografía quedaba solo y el informe de lectura lo dio por una infografía que faltaba.
     """
@@ -988,13 +1138,45 @@ def read_docx_text(docx_path):
                 partes.append(texto(hijo))
         return ''.join(partes)
 
-    for p in (cuerpo.iter(W + 'p') if cuerpo is not None else []):
+    def de_parrafo(p):
         t = texto(p).strip()
         imagenes = sum(1 for _ in p.iter(A + 'blip'))
         if imagenes:
             t = ' '.join(['[imagen incrustada]'] * imagenes + ([t] if t else []))
-        if t:
-            parrafos.append(t)
+        return t
+
+    def de_tabla(tbl):
+        # Una fila por línea, con sus celdas separadas por «|» (2-dic-2026): antes salía una celda por línea y
+        # la guía de estilo o la biblia llegaban aplanadas al skill que las leía.
+        filas = []
+        for tr in tbl.findall(W + 'tr'):
+            celdas = []
+            for tc in tr.findall(W + 'tc'):
+                partes = []
+                bloques(tc, partes)
+                celdas.append(' '.join(x.replace('\n', ' ') for x in partes).replace('|', '/'))
+            if any(celdas):
+                filas.append('| ' + ' | '.join(celdas) + ' |')
+                if len(filas) == 1:
+                    filas.append('|' + '---|' * len(celdas))
+        return '\n'.join(filas)
+
+    def bloques(nodo, salida):
+        for hijo in nodo:
+            if hijo.tag == W + 'p':
+                t = de_parrafo(hijo)
+            elif hijo.tag == W + 'tbl':
+                t = de_tabla(hijo)
+            elif hijo.tag in (W + 'del', W + 'moveFrom', W + 'sectPr'):
+                continue
+            else:  # w:sdt, w:sdtContent, w:customXml… : lo que lleven dentro
+                bloques(hijo, salida)
+                continue
+            if t:
+                salida.append(t)
+
+    if cuerpo is not None:
+        bloques(cuerpo, parrafos)
     return '\n\n'.join(parrafos)
 
 
@@ -1039,6 +1221,8 @@ if __name__ == '__main__':
     parser.add_argument('--after', default='', help='Primeras palabras del párrafo tras el que se inserta, o FIN')
     parser.add_argument('--aparte', action='store_true',
                         help='Con --base: lo nuevo va en su propio documento, sin marcas; el de --base solo se lee')
+    parser.add_argument('--capitulo', default='',
+                        help='Con --aparte: el capítulo donde va el texto, para la nota «Dónde va» del Word')
     args = parser.parse_args()
 
     if args.install:
@@ -1066,6 +1250,25 @@ if __name__ == '__main__':
     with open(args.input, 'r', encoding='utf-8') as f:
         content = quitar_cierre_nota(f.read())
 
+    if not (args.libro or args.base or args.tracked):
+        # Un informe o documento de trabajo en español con títulos de la plantilla en inglés, o con «[Title]» sin
+        # rellenar, no llega al autor (prueba con modelo de la 2.4.0, Club 2.4.1).
+        try:
+            import importlib.util
+            _spec = importlib.util.spec_from_file_location(
+                'hi_idioma', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hi-idioma.py'))
+            _idioma = importlib.util.module_from_spec(_spec)
+            _spec.loader.exec_module(_idioma)
+            malos = _idioma.revisar(content)
+        except Exception:
+            malos = []
+        if malos:
+            print('✗ Quedan títulos en inglés (de la plantilla) en un documento en español, o un título sin rellenar:')
+            for m in malos[:15]:
+                print(f'   · {m}')
+            print(f'   Corrígelos en {args.input} (el texto sigue ahí) y vuelve a pasar el bloque. No hago el Word.')
+            sys.exit(1)
+
     output = args.output
     version_num = None
 
@@ -1078,7 +1281,8 @@ if __name__ == '__main__':
             if not os.path.isfile(args.base):
                 raise NoSePuede(f'No encuentro el Word de partida: {args.base}')
             if args.aparte:
-                result = documento_aparte(args.base, content, output, args.mode, args.section_marker)
+                result = documento_aparte(args.base, content, output, args.mode, args.section_marker,
+                                          args.section_end, args.after, args.capitulo)
             else:
                 result = marcar_en_el_word(args.base, content, output, args.mode, args.section_marker,
                                            args.section_end, args.after)

@@ -68,13 +68,19 @@ def cmd_log():
     if entry['collaborator'] in COLLAB_NAMES:
         entry['name'] = COLLAB_NAMES[entry['collaborator']][0]
 
+    # Ningún skill sabe cuántos tokens gasta (Cowork no se lo dice) y el cierre pasa una variable que nadie
+    # define: sin cifras llega 0 y 0. Un 0 parece una medida; se apunta como «sin medir» (Club 2.4.1).
+    entry['tokens_medidos'] = bool(entry['tokens_in'] or entry['tokens_out'])
+
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open('a', encoding='utf-8') as f:
         f.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
     icon = COLLAB_NAMES.get(entry['collaborator'], ('', '📌'))[1]
     print(f"{icon} HumanInk Log · {entry['name']} · {entry['mode']}")
-    print(f"   Project: {entry['project']} | in:{entry['tokens_in']:,} out:{entry['tokens_out']:,} | docs: ↑{entry['docs_uploaded']} ↓{entry['docs_produced']}")
+    tokens = (f"in:{entry['tokens_in']:,} out:{entry['tokens_out']:,}" if entry['tokens_medidos']
+              else "tokens: sin medir")
+    print(f"   Project: {entry['project']} | {tokens} | docs: ↑{entry['docs_uploaded']} ↓{entry['docs_produced']}")
 
 def cmd_show():
     if not LOG_FILE.exists():
@@ -90,7 +96,7 @@ def cmd_show():
         'name': '', 'icon': '📌', 'invocations': 0,
         'tokens_in': 0, 'tokens_out': 0,
         'docs_uploaded': 0, 'docs_produced': 0,
-        'questions': 0, 'answers': 0,
+        'questions': 0, 'answers': 0, 'medidas': 0,
         'projects': set(), 'modes': defaultdict(int),
     })
 
@@ -100,6 +106,8 @@ def cmd_show():
         s['name'] = e.get('name') or COLLAB_NAMES.get(cid, (cid,))[0]
         s['icon'] = COLLAB_NAMES.get(cid, ('', '📌'))[1]
         s['invocations'] += 1
+        if e.get('tokens_medidos', bool(e.get('tokens_in') or e.get('tokens_out'))):
+            s['medidas'] += 1
         s['tokens_in']   += e.get('tokens_in', 0)
         s['tokens_out']  += e.get('tokens_out', 0)
         s['docs_uploaded']  += e.get('docs_uploaded', 0)
@@ -114,6 +122,7 @@ def cmd_show():
     total_inv = sum(s['invocations'] for s in stats.values())
     total_dp  = sum(s['docs_produced'] for s in stats.values())
     total_du  = sum(s['docs_uploaded'] for s in stats.values())
+    sin_medir = total_inv - sum(s['medidas'] for s in stats.values())
 
     print(f"\n{'═'*62}")
     print(f"  HUMANINK USAGE DASHBOARD — {len(logs)} total records")
@@ -122,13 +131,16 @@ def cmd_show():
     print(f"  Tokens input         : {total_in:>8,}")
     print(f"  Tokens output        : {total_out:>8,}")
     print(f"  Tokens TOTAL         : {total_in+total_out:>8,}")
+    if sin_medir:
+        print(f"  Tokens sin medir     : {sin_medir:>8,} invocaciones (no entran en las sumas)")
     print(f"  Docs uploaded        : {total_du:>8,}")
     print(f"  Docs produced        : {total_dp:>8,}")
     print(f"{'═'*62}")
     print(f"  {'Collaborator':<35} {'Inv':>4} {'TokIn':>8} {'TokOut':>8} {'↑Doc':>5} {'↓Doc':>5}")
     print(f"{'─'*62}")
     for cid, s in sorted(stats.items(), key=lambda x: x[1]['invocations'], reverse=True):
-        print(f"  {s['icon']} {s['name']:<33} {s['invocations']:>4} {s['tokens_in']:>8,} {s['tokens_out']:>8,} {s['docs_uploaded']:>5} {s['docs_produced']:>5}")
+        t_in, t_out = ((f"{s['tokens_in']:,}", f"{s['tokens_out']:,}") if s['medidas'] else ("—", "—"))
+        print(f"  {s['icon']} {s['name']:<33} {s['invocations']:>4} {t_in:>8} {t_out:>8} {s['docs_uploaded']:>5} {s['docs_produced']:>5}")
     print(f"{'═'*62}\n")
 
 def cmd_clear():

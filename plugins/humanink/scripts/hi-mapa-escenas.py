@@ -25,6 +25,7 @@ párrafo: una pasada anterior, o el propio autor, ha podido insertar o quitar p�
     hi-mapa-escenas.py escenas   <libro> --origen F [--pasada N]
     hi-mapa-escenas.py lote      <libro> --origen F --salida L [--pasada N] [--propuesta P]
     hi-mapa-escenas.py verificar <nuevo.docx> --base <origen.docx> --pasada N
+    hi-mapa-escenas.py seccion   <capitulo.docx> --pide "la primera escena" [--capitulo N]
 
 Sin --pasada, la que toca según el plan (la misma regla que hi-plan.py).
 Salidas: 0 bien · 1 hay cosas rechazadas (se dicen; el lote lleva solo las buenas) · 2 no se puede seguir ·
@@ -49,7 +50,7 @@ for _flujo in (sys.stdin, sys.stdout, sys.stderr):
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 OOXML = os.path.join(AQUI, "ooxml")
-VERSION_MAPA = 1
+VERSION_MAPA = 2   # 2: etiquetas y portada fuera de la numeración (Club 2.4.1)
 TRABAJO = ".reescritura"
 NOMBRE_MAPA = "mapa-escenas.json"
 SEPARADOR_POR_DEFECTO = "* * *"
@@ -86,7 +87,19 @@ def norma(s):
 
 
 def cuenta(s):
+    """Trozos separados por espacios: solo para decidir si una línea es corta (un título, una etiqueta). Las palabras
+    que ve el autor salen de `palabras`, el recuento común."""
     return len((s or "").split())
+
+
+_RECUENTO = []
+
+
+def palabras(s):
+    """Las palabras de un texto con el recuento común de HumanInk (`hi-recuento.py`): las cifras que ve el autor."""
+    if not _RECUENTO:
+        _RECUENTO.append(_modulo("hi_recuento", "hi-recuento.py"))
+    return _RECUENTO[0].palabras(s)
 
 
 def _h(t):
@@ -151,16 +164,30 @@ def _opcion(argv, nombre, defecto=None):
 SEPARADOR = re.compile(r"^(?:[*•#~·◆◇⁂§✦✧]\s*){1,7}$|^(?:-{3,}|—{2,}|–{3,}|_{3,}|={3,})$")
 ES_CAPITULO = re.compile(r"^(?:cap[ií]tulo|chapter)\s+(\d{1,3}|[ivxlcdm]{1,7})\b", re.I)
 NUMERO_SOLO = re.compile(r"^(\d{1,3})(?:[.:\s]|$)")
+# Lo que va al nivel de los capítulos sin ser «Capítulo N»: con un prólogo arriba, los capítulos no pasan a ser «partes».
+PIEZA_SUELTA = re.compile(r"^(?:pr[oó]logo|ep[ií]logo|prologue|epilogue|interludio|interlude|introducci[oó]n|coda|nota\s+(?:del|de\s+la)\s+autor[a]?)\b", re.I)
 # El título de escena: «3.2 · …» o el número solo; con la palabra «Escena» delante valen además la raya, el
 # guion, los dos puntos, el punto y las barras; un intervalo («Escena 2.1 - 2.4») no lo es. El mismo patrón
 # que NUMERO en hi-escena.py.
 NUMERO_ESCENA = re.compile(r"^\s*(escena\s+)?(\d{1,3})\.(\d{1,2})\s*(?:·|$|(?(1)(?:[|:]|\.(?!\d)|[-—–―/](?!\s*(?:escena\s+)?\d{1,3}\.\d{1,2}\s*(?:$|[,;:)]|\.\s*$)))|(?!)))", re.I)
+PORTADA_MAXIMA = 400        # palabras: más de eso antes del capítulo 1 ya es un prólogo, y se queda
 ROMANOS = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
 
 
 def es_separador(t):
     t = norma(t)
     return bool(t) and len(t) <= 20 and bool(SEPARADOR.match(t))
+
+
+# Una etiqueta de estructura («◆ THEME STATED ◆», «✦ MIDPOINT ✦»): unas pocas palabras entre adornos. Es
+# andamio del autor, no una escena: no abre escena, va con la de debajo como su corte.
+ADORNOS = "◆◇✦✧■□▪▫●○★☆►▶◄◀⁂§※❖❯❮"
+ETIQUETA = re.compile(rf"^[{ADORNOS}]+\s*[^{ADORNOS}].*?[{ADORNOS}]+$")
+
+
+def es_etiqueta(t):
+    t = norma(t)
+    return bool(t) and len(t.split()) <= 8 and bool(ETIQUETA.match(t))
 
 
 def _romano(s):
@@ -202,7 +229,11 @@ def nivel_de_capitulo(ps):
         # …salvo que los de arriba ya sean capítulos («Capítulo 1») y los de debajo, títulos de escena («1.2 · …»).
         de_arriba = [norma(p["texto"]) for p in ps if p.get("nivel") == arriba]
         de_abajo = [norma(p["texto"]) for p in ps if p.get("nivel") == arriba + 1]
-        if not (all(ES_CAPITULO.match(t) for t in de_arriba) and all(NUMERO_ESCENA.match(t) for t in de_abajo)):
+        # Un título corto sin número entre escenas numeradas («Interludio») es una etiqueta, no un capítulo.
+        if not (any(ES_CAPITULO.match(t) for t in de_arriba)
+                and all(ES_CAPITULO.match(t) or PIEZA_SUELTA.match(t) for t in de_arriba)
+                and all(NUMERO_ESCENA.match(t) or es_etiqueta(t)
+                        or (cuenta(t) <= 6 and any(NUMERO_ESCENA.match(x) for x in de_abajo)) for t in de_abajo)):
             return arriba + 1
     return arriba
 
@@ -217,11 +248,20 @@ def trocear(ps):
     """→ (capítulos, escenas, avisos). Cada escena: sus párrafos de texto, su título de escena y el separador
     que la abre (que se borran o se mueven con ella)."""
     ncap = nivel_de_capitulo(ps)
+    # Si el libro numera sus escenas («ESCENA 2.1 — …»), un título de escena corto SIN número es una etiqueta
+    # de estructura, no una escena: la numeración del mapa tiene que seguir la del libro.
+    numerado = any(ncap is not None and p.get("nivel") == ncap + 1 and NUMERO_ESCENA.match(norma(p["texto"]))
+                   for p in ps)
     capitulos = []
     cap = {"titulo": None, "cab": None, "escenas": []}      # lo que va antes del primer capítulo
     capitulos.append(cap)
     actual, sep = None, None
     hay_cortes = False
+    etiquetas = []
+    # Una etiqueta no abre escena ni cierra la que va: espera a ver qué viene. Si detrás viene un título de
+    # escena, es su corte (se mueve o se borra con ella); si viene texto, es un párrafo más de la escena en la
+    # que está (equipo rojo, 2.4.1: cortaba la escena en dos y corría los números del libro).
+    pendiente = None
     for p in ps:
         t = norma(p["texto"])
         if not t:
@@ -232,30 +272,53 @@ def trocear(ps):
                 (nivel is None and corto and ES_CAPITULO.match(t)):
             cap = {"titulo": t, "cab": p, "escenas": []}
             capitulos.append(cap)
-            actual, sep = None, None
+            actual, sep, pendiente = None, None, None
             continue
         if es_separador(t):
-            actual, sep = None, p
+            actual, sep, pendiente = None, p, None
             hay_cortes = True
             continue
         num = NUMERO_ESCENA.match(t) if corto else None
+        if not num and (es_etiqueta(t) or (numerado and nivel is not None and nivel == ncap + 1 and cuenta(t) <= 6)):
+            etiquetas.append(t)
+            if pendiente is not None and actual is not None:
+                actual["parrafos"].append(pendiente)         # dos seguidas: la primera se queda donde estaba
+            pendiente = p
+            hay_cortes = True
+            continue
         if num or (nivel is not None and ncap is not None and nivel == ncap + 1):
             actual = {"numero": f"{int(num.group(2))}.{int(num.group(3))}" if num else None,
-                      "titulo": t, "cabecera": p, "separador": sep, "parrafos": []}
+                      "titulo": t, "cabecera": p, "separador": pendiente if pendiente is not None else sep,
+                      "parrafos": []}
             cap["escenas"].append(actual)
-            sep = None
+            sep, pendiente = None, None
             hay_cortes = True
             continue
         if actual is None:
-            actual = {"numero": None, "titulo": None, "cabecera": None, "separador": sep, "parrafos": []}
+            actual = {"numero": None, "titulo": None, "cabecera": None,
+                      "separador": pendiente if pendiente is not None else sep, "parrafos": []}
             cap["escenas"].append(actual)
             sep = None
+        elif pendiente is not None:
+            actual["parrafos"].append(pendiente)
+        pendiente = None
         actual["parrafos"].append(p)
 
     for c in capitulos:
         c["escenas"] = [e for e in c["escenas"] if e["parrafos"]]
     capitulos = [c for c in capitulos if c["escenas"]]
     avisos = []
+    # Lo anterior al primer capítulo (portada, título, autor…) no es una escena: no se numera ni se toca.
+    if len(capitulos) > 1 and capitulos[0]["titulo"] is None:
+        previo = capitulos[0]["escenas"]
+        palabras_previo = sum(palabras(p["texto"]) for e in previo for p in e["parrafos"])
+        if palabras_previo <= PORTADA_MAXIMA and not any(e["numero"] or e["cabecera"] for e in previo):
+            capitulos = capitulos[1:]
+            avisos.append(f"Lo anterior al primer capítulo ({palabras_previo} palabras: portada, título…) no cuenta como "
+                          "escena: no se numera ni entra en el plan.")
+    if etiquetas:
+        avisos.append(f"{len(etiquetas)} etiquetas de estructura (como «{etiquetas[0]}») no cuentan como escena: "
+                      "van con la escena de debajo.")
     if not any(c["cab"] for c in capitulos):
         avisos.append("No he encontrado títulos de capítulo (ni con estilo de título ni «Capítulo N»): "
                       "todo el libro cuenta como un capítulo.")
@@ -300,8 +363,14 @@ def _numerar(capitulos):
     for c in capitulos:
         propios = [e["numero"] for e in c["escenas"]]
         usar = all(propios) and len(set(propios)) == len(propios)
+        # Un texto suelto antes de la primera escena numerada (una entradilla del capítulo) es la «N.0»: así las
+        # escenas siguen con el número que les da el libro.
+        if not usar and len(propios) > 1 and propios[0] is None and all(propios[1:]) and len(set(propios[1:])) == len(propios) - 1:
+            cero = f"{c['id']}.0"
+            if cero not in propios:
+                propios[0], usar = cero, True
         for k, e in enumerate(c["escenas"], 1):
-            e["id"] = e["numero"] if usar else f"{c['id']}.{k}"
+            e["id"] = propios[k - 1] if usar else f"{c['id']}.{k}"
     todas = [e["id"] for c in capitulos for e in c["escenas"]]
     if len(set(todas)) != len(todas):                     # números de escena repetidos: el orden manda
         for c in capitulos:
@@ -327,14 +396,14 @@ def construir_mapa(f, lst):
     for c in capitulos:
         for e in c["escenas"]:
             texto = "\n".join(p["texto"] for p in e["parrafos"])
-            palabras = cuenta(texto)
-            total += palabras
+            n_palabras = palabras(texto)
+            total += n_palabras
             salida_esc.append({
                 "id": e["id"], "capitulo": c["id"], "titulo": e["titulo"],
                 "cabecera": [e["cabecera"]["i"], _ancla(e["cabecera"]), _h(e["cabecera"]["texto"])] if e["cabecera"] else None,
                 "separador": [e["separador"]["i"], norma(e["separador"]["texto"])] if e["separador"] else None,
                 "parrafos": [[p["i"], _ancla(p), _h(p["texto"])] for p in e["parrafos"]],
-                "palabras": palabras,
+                "palabras": n_palabras,
                 "inicio": _primeras(e["parrafos"][0]["texto"], 12),
                 "final": _ultimas(e["parrafos"][-1]["texto"], 8),
                 "formato": any(m for p in e["parrafos"] for _, m in (p.get("tramos") or [])),
@@ -401,11 +470,18 @@ def cmd_mapa(ruta, manuscrito=None):
         return 2
     destino_mapa = ruta_mapa(dest)
     viejo = _leer_json(destino_mapa)
-    if viejo and viejo.get("sha256") != m["sha256"]:
-        # Un plan viejo habla de las escenas del mapa viejo: se aparta, no se pisa.
-        aparte = destino_mapa[:-5] + f"-{(viejo.get('sha256') or 'viejo')[:8]}.json"
-        if not os.path.exists(aparte):
-            shutil.copy2(destino_mapa, aparte)
+    if viejo:
+        # Un plan viejo habla de las escenas del mapa viejo: se aparta con su fecha, nunca se pisa en silencio.
+        if viejo.get("sha256") != m["sha256"]:
+            aparte = destino_mapa[:-5] + f"-{(viejo.get('sha256') or 'viejo')[:8]}.json"
+            if not os.path.exists(aparte):
+                shutil.copy2(destino_mapa, aparte)
+        sello = datetime.now().strftime("%Y%m%d-%H%M%S")
+        copia, k = destino_mapa[:-5] + f"-{sello}.json", 2
+        while os.path.exists(copia):
+            copia, k = destino_mapa[:-5] + f"-{sello}-{k}.json", k + 1
+        shutil.copy2(destino_mapa, copia)
+        print(f"Copia del mapa anterior: {copia}")
     _escribir_json(destino_mapa, m)
     imprimir_mapa(m, destino_mapa)
     return 0
@@ -424,6 +500,61 @@ def cargar(dest):
         return plan, None, ("Falta el mapa de escenas (.reescritura/mapa-escenas.json): rehaz el plan para que "
                             "se haga."), 2
     return plan, mapa, None, 0
+
+
+# Qué plan se comprobó con qué mapa (Club 2.4.1). La 2.4.1 numera las escenas de otra manera que la 2.4.0: con un
+# plan de antes y el mapa rehecho, «2.1» es otra escena y la pasada cambiaba la de al lado. Lo mismo si el mapa se
+# rehace con el libro cambiado y el plan se queda. Se guarda escondido en .reescritura/, no en el plan (el Studio
+# también escribe planes).
+NOMBRE_COMPROBADOS = "planes-comprobados.json"
+OTRO_MAPA = ("Este plan se hizo con otro mapa de escenas: o es de la versión anterior de HumanInk, que numeraba "
+             "las escenas de otra manera, o el mapa se ha rehecho después con el libro cambiado. Si sigo, la pasada "
+             "podría cambiar la escena de al lado. No he tocado nada. Rehaz el plan antes de seguir.")
+
+
+def huella_plan(plan):
+    texto = json.dumps(plan.get("escenas") or [], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
+
+
+def _version(m):
+    try:
+        return int((m or {}).get("version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def apuntar_comprobado(dest, plan, mapa):
+    ruta = os.path.join(dest, TRABAJO, NOMBRE_COMPROBADOS)
+    hechos = _leer_json(ruta)
+    hechos = hechos if isinstance(hechos, dict) else {}
+    hechos[huella_plan(plan)] = {"version": _version(mapa), "sha256": mapa.get("sha256"),
+                                 "fecha": datetime.now().isoformat(timespec="seconds")}
+    try:
+        _escribir_json(ruta, hechos)
+    except OSError:
+        pass
+
+
+def plan_de_otro_mapa(dest, plan, mapa):
+    """→ el aviso para el autor si el plan habla de otra numeración de escenas; None si cuadra."""
+    v = _version(mapa)
+    if v < VERSION_MAPA:
+        return None                       # plan viejo con mapa viejo: los números son los mismos
+    hechos = _leer_json(os.path.join(dest, TRABAJO, NOMBRE_COMPROBADOS))
+    r = hechos.get(huella_plan(plan)) if isinstance(hechos, dict) else None
+    if r:
+        return None if (r.get("version") == v and r.get("sha256") == mapa.get("sha256")) else OTRO_MAPA
+    # Un plan que nunca se comprobó: solo es peligroso si en esta carpeta hubo un mapa de la versión anterior
+    # (al rehacer el mapa, el viejo se aparta con su fecha). Un plan del Studio en un libro nuevo pasa.
+    base = os.path.join(dest, TRABAJO)
+    try:
+        apartados = [f for f in os.listdir(base) if f.startswith(NOMBRE_MAPA[:-5] + "-") and f.endswith(".json")]
+    except OSError:
+        apartados = []
+    if any(_version(_leer_json(os.path.join(base, f))) < VERSION_MAPA for f in apartados):
+        return OTRO_MAPA
+    return None
 
 
 def pasadas_del_plan(plan):
@@ -553,7 +684,11 @@ def cmd_comprobar(ruta):
     if actual and actual != mapa.get("sha256"):
         print("⚠ Tu manuscrito ha cambiado desde que se hizo el mapa: cada pasada vuelve a buscar sus escenas "
               "por el texto, y lo que ya no esté se dirá.")
-    print(f"PLAN POR ESCENAS · {len(plan.get('escenas') or [])} escenas con trabajo de {len(mapa['escenas'])}")
+    # Solo cuentan las escenas con alguna acción; las intocables salen en el plan pero no llevan trabajo.
+    con_trabajo = [e for e in plan.get("escenas") or [] if (e or {}).get("acciones")]
+    intocables = [e for e in plan.get("escenas") or [] if (e or {}).get("intocable") and not (e or {}).get("acciones")]
+    print(f"PLAN POR ESCENAS · {len(con_trabajo)} escenas con trabajo de {len(mapa['escenas'])}"
+          + (f" ({len(intocables)} intocables)" if intocables else ""))
     for n in sorted(pasadas):
         tanda, titulo, _ = pasadas[n]
         lista = por_pasada.get(n) or []
@@ -564,6 +699,7 @@ def cmd_comprobar(ruta):
         for e in errores:
             print(f"  ✗ {e}")
         return 1
+    apuntar_comprobado(dest, plan, mapa)
     print("\n✓ El plan cuadra con el mapa de escenas.")
     return 0
 
@@ -602,8 +738,10 @@ class Situacion:
         self.hs = [_h(p["texto"]) for p in self.vivos]
         self.por_i = {p["i"]: k for k, p in enumerate(self.vivos)}
         self.indice = defaultdict(list)
+        # Por las 20 primeras letras: la huella del motor son 30 y, si la 30 es un espacio, al normalizarla
+        # queda en 29 y no encontraba su párrafo (una escena de un párrafo «ya no estaba en el manuscrito»).
         for k, t in enumerate(self.norm):
-            self.indice[t[:30]].append(k)
+            self.indice[t[:20]].append(k)
         self.escena = {e["id"]: e for e in mapa["escenas"]}
         self.capitulo_de = {e["id"]: e["capitulo"] for e in mapa["escenas"]}
         self.capitulo = {c["id"]: c for c in mapa["capitulos"]}
@@ -613,7 +751,10 @@ class Situacion:
         a = norma(ancla)
         if not a:
             return None
-        cand = [k for k in self.indice.get(a[:30], []) if self.norm[k].startswith(a)]
+        if len(a) >= 20:
+            cand = [k for k in self.indice.get(a[:20], []) if self.norm[k].startswith(a)]
+        else:
+            cand = [k for k in self.indice.get(a, []) if self.norm[k] == a]   # un párrafo corto entero («—Sí.»)
         return cand[0] if len(cand) == 1 else None
 
     def _por_vecino(self, base_i, h, encontrados):
@@ -764,7 +905,7 @@ def montar_lote(plan, mapa, sit, pasada, propuesta):
             s = sit.sep_despues(eid)
         for k in ([s] if s is not None else []) + ks:
             borrar(k, eid, motivo)
-        return sum(cuenta(sit.texto(k)) for k in d["ks"])
+        return sum(palabras(sit.texto(k)) for k in d["ks"])
 
     # 1) Lo que monta el script: cortar, mover, fundir y los huecos del plan.
     cortadas = set()
@@ -887,7 +1028,7 @@ def montar_lote(plan, mapa, sit, pasada, propuesta):
             else:
                 insertar(k, nuevos, eid, f"escribir: {motivo}".strip(": "))
                 por_escena[eid][0] += 1
-                por_escena[eid][1] += sum(cuenta(x) for x in nuevos)
+                por_escena[eid][1] += sum(palabras(x) for x in nuevos)
             continue
         if it.get("hueco"):
             insertar(k, [texto_de_hueco(it["hueco"])], eid, f"hueco para el autor: {motivo or it['hueco']}")
@@ -907,7 +1048,7 @@ def montar_lote(plan, mapa, sit, pasada, propuesta):
             tramos[k].append((0, len(texto)))
             borrar(k, eid, f"podar: {motivo}".strip(": "))
             por_escena[eid][0] += 1
-            por_escena[eid][1] -= cuenta(texto)
+            por_escena[eid][1] -= palabras(texto)
             continue
         buscar, reemplazar = it.get("buscar"), it.get("reemplazar")
         if not isinstance(buscar, str) or not buscar.strip():
@@ -944,7 +1085,7 @@ def montar_lote(plan, mapa, sit, pasada, propuesta):
                     "reemplazar": reemplazar, "autor": etiqueta(pasada, eid),
                     "motivo": f"{'podar' if poda else 'reescribir'}: {motivo}".strip(": ")})
         por_escena[eid][0] += 1
-        por_escena[eid][1] += cuenta(reemplazar) - cuenta(buscar)
+        por_escena[eid][1] += palabras(reemplazar) - palabras(buscar)
     for eid, (n, delta) in por_escena.items():
         resumen.append((eid, "dentro", f"{n} cambio{'s' if n != 1 else ''} ({delta:+d} palabras)", delta))
     return ops, resumen, rechazos, avisos
@@ -960,6 +1101,10 @@ def _preparar(ruta, argv):
     if error:
         print(("✗ " if codigo == 2 else "") + error)
         return None, codigo
+    otro = plan_de_otro_mapa(dest, plan, mapa)
+    if otro:
+        print(f"✗ {otro}")
+        return None, 2
     pedida = _opcion(argv, "--pasada")
     try:
         pedida = int(pedida) if pedida is not None else None
@@ -1201,6 +1346,123 @@ def cmd_verificar(nuevo, argv):
     return 0 if r.ok else 1
 
 
+# --- Una escena pedida por su sitio («la primera escena», «escena 2.1») --------------------------------
+# Club 2.4.1 (revisión): el fantasma recibía «--section "la primera escena"» y el modelo tenía que copiar del índice
+# las primeras palabras de esa escena; en la prueba con modelo copió el pedido tal cual. Lo resuelve este script con
+# el mismo troceado que el mapa: dónde empieza la escena y dónde empieza lo que va detrás.
+ORDINALES = {"primera": 1, "primer": 1, "segunda": 2, "tercera": 3, "cuarta": 4, "quinta": 5, "sexta": 6,
+             "septima": 7, "setima": 7, "octava": 8, "novena": 9, "decima": 10, "ultima": -1, "penultima": -2,
+             "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+             "ninth": 9, "tenth": 10, "last": -1}
+
+
+def _llano(t):
+    t = unicodedata.normalize("NFKD", t or "")
+    return " ".join("".join(c for c in t if not unicodedata.combining(c)).lower().split())
+
+
+def escena_pedida(pedido):
+    """«la primera escena» → ("orden", 1); «la última» → ("orden", -1); «escena 2.1» → ("id", "2.1");
+    «escena 3» → ("orden", 3). None si el pedido no nombra una escena por su sitio (entonces lo resuelve el
+    modelo con el índice de párrafos, como siempre). Y el capítulo, si el pedido lo dice («… del capítulo 4»)."""
+    t = _llano(pedido)
+    cap = re.search(r"\b(?:capitulo|chapter)\s+(\d{1,3})\b", t)
+    cap = int(cap.group(1)) if cap else None
+    m = re.search(r"\b(?:escena|scene)\s+(\d{1,3})\.(\d{1,2})\b", t)
+    if m:
+        return ("id", f"{int(m.group(1))}.{int(m.group(2))}"), cap
+    m = re.search(r"\b(\w+)\s+(?:escena|scene)\b", t)
+    if m and m.group(1) in ORDINALES:
+        return ("orden", ORDINALES[m.group(1)]), cap
+    m = re.search(r"\b(?:escena|scene)\s+(?:n(?:umero|o|º)?\.?\s*)?(\d{1,2})\b(?!\.\d)", t)
+    if m:
+        return ("orden", int(m.group(1))), cap
+    return None, cap
+
+
+def _unico_desde(textos, k, desde=0):
+    """Las primeras palabras de textos[k] que no empiezan ningún otro párrafo de textos[desde:] (md2docx busca
+    el principio en todo el Word y el final detrás del principio), o None si no las hay."""
+    ps = textos[k].split()
+    clave = lambda x: " ".join(x.split()).casefold()
+    for n in range(min(8, len(ps)), len(ps) + 1):
+        trozo = " ".join(ps[:n])
+        if sum(clave(t).startswith(clave(trozo)) for t in textos[desde:]) == 1:
+            return trozo
+    return None
+
+
+def cmd_seccion(word, argv):
+    """Imprime SECTION_MARKER y SECTION_END para el bloque del fantasma (salida 0), nada si el pedido no nombra
+    una escena por su sitio (salida 0), o un mensaje para el autor si esa escena no está (salida 2)."""
+    import shlex
+    pedido = _opcion(argv, "--pide", "")
+    que, cap_pedido = escena_pedida(pedido)
+    if que is None:
+        return 0
+    if cap_pedido is None:
+        n = re.search(r"\d{1,3}", _opcion(argv, "--capitulo", "") or "")
+        cap_pedido = int(n.group(0)) if n else None
+    try:
+        lst = listado(word)
+    except Exception as e:                              # noqa: BLE001
+        print(f"✗ PARAR: no he podido leer {os.path.basename(word)} para buscar «{pedido}» ({e}). "
+              "No se ha escrito nada.")
+        return 2
+    capitulos, escenas, _ = trocear(lst["parrafos"])
+    if not escenas:
+        print(f"✗ PARAR: {os.path.basename(word)} no tiene texto donde buscar «{pedido}». No se ha escrito nada.")
+        return 2
+    if que[0] == "id":
+        cand = [e for e in escenas if e["id"] == que[1]]
+        donde = None
+    else:
+        if len(capitulos) > 1:
+            elegidos = [c for c in capitulos if cap_pedido is not None and
+                        (c["id"] == str(cap_pedido) or numero_de_capitulo(c["titulo"]) == cap_pedido)]
+            if len(elegidos) != 1:
+                print(f"✗ PARAR: este Word tiene {len(capitulos)} capítulos y no sé en cuál está «{pedido}». "
+                      "Pregúntale al autor de qué capítulo es (por ejemplo: «la primera escena del capítulo 3»). "
+                      "No se ha escrito nada.")
+                return 2
+            donde = elegidos[0]
+        else:
+            donde = capitulos[0]
+        lista = donde["escenas"]
+        k = que[1]
+        cand = [lista[k - 1]] if 1 <= k <= len(lista) else [lista[k]] if -len(lista) <= k < 0 else []
+    if not cand:
+        if que[0] == "id":
+            print(f"✗ PARAR: no encuentro la escena {que[1]} en {os.path.basename(word)}. Dile al autor qué escenas "
+                  f"hay ({', '.join(e['id'] for e in escenas[:12])}{'…' if len(escenas) > 12 else ''}) y que elija. "
+                  "No se ha escrito nada.")
+        else:
+            n = len(donde["escenas"])
+            print(f"✗ PARAR: «{pedido}» no está: {'el capítulo' if len(capitulos) > 1 else 'este capítulo'} "
+                  f"tiene {n} escena{'s' if n != 1 else ''}. Pregúntale al autor cuál quiere. No se ha escrito nada.")
+        return 2
+    e = cand[0]
+    todos = [p for p in lst["parrafos"] if norma(p["texto"])]
+    textos = [norma(p["texto"]) for p in todos]
+    ini = next(j for j, p in enumerate(todos) if p["i"] == e["parrafos"][0]["i"])
+    fin = next(j for j, p in enumerate(todos) if p["i"] == e["parrafos"][-1]["i"]) + 1
+    marca = _unico_desde(textos, ini)
+    # El final: el primer párrafo de lo que sigue que no sea un separador (los separadores se repiten; md2docx
+    # deja fuera de la sección los que caen al final de ella).
+    sigue = next((j for j in range(fin, len(todos)) if not es_separador(textos[j])), None)
+    hasta = "FIN" if sigue is None else _unico_desde(textos, sigue, ini + 1)
+    if marca is None or hasta is None:
+        print(f"✗ PARAR: he encontrado {('la escena ' + e['id'])}, pero su "
+              f"{'principio' if marca is None else 'final'} está repetido en el Word y no sé marcarlo sin riesgo. "
+              "Pídele al autor las primeras palabras del párrafo donde empieza. No se ha escrito nada.")
+        return 2
+    print(f"SECTION_MARKER={shlex.quote(marca)}")
+    print(f"SECTION_END={shlex.quote(hasta)}")
+    dicha = f"la escena {e['id']}, que empieza por «{_primeras(e['parrafos'][0]['texto'], 8)}»"
+    print(f"SECCION_HALLADA={shlex.quote(dicha)}")
+    return 0
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -1216,7 +1478,9 @@ def main(argv):
         return cmd_lote(ruta, argv)
     if orden == "verificar":
         return cmd_verificar(ruta, argv)
-    print(f"✗ No conozco la orden «{orden}» (mapa, comprobar, escenas, lote o verificar).")
+    if orden == "seccion":
+        return cmd_seccion(ruta, argv)
+    print(f"✗ No conozco la orden «{orden}» (mapa, comprobar, escenas, lote, verificar o seccion).")
     return 2
 
 

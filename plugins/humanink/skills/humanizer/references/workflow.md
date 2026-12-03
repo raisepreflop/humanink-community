@@ -32,7 +32,7 @@ esta herramienta y ofrécele `/humanink:procedencia`, que le enseña qué lleva 
 ## 0. Install the parser if it is not present
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 
@@ -51,7 +51,7 @@ fi
 
 If any Python dependency is missing (`python-docx`, `textstat`), install it:
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 $PYTHON -m pip install --quiet python-docx textstat 2>/dev/null || true
 ```
@@ -76,7 +76,7 @@ $PYTHON -m pip install --quiet python-docx textstat 2>/dev/null || true
 ## 3. ANALYZE mode (default)
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 AIPARSER_DIR="$HOME/.awos/ai-parser"
@@ -108,7 +108,7 @@ Scale: **<20** excellent (dominant human voice) · **20–44** minor traces · *
 Before rewriting anything, preserve the original:
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 $PYTHON -X utf8 -c "
 import shutil, sys, time
@@ -125,7 +125,7 @@ print(f'Snapshot: {dst}')
 Mention at the end: "Original preserved in `.awos-snapshots/` — say 'restore the snapshot' to undo."
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 AIPARSER_DIR="$HOME/.awos/ai-parser"
@@ -216,7 +216,7 @@ via the shared tail (one line — it appends the usage event and writes the sile
 project checkpoint):
 
 ```bash
-[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat /tmp/humanink/args 2>/dev/null)"
+[ -z "${ARGUMENTS:-}" ] && ARGUMENTS="$(cat "/tmp/humanink/args-$PPID" 2>/dev/null)"
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)}"; [ -d "$ROOT/scripts" ] || ROOT="$HOME/.humanink"
 eval "$(python3 "$ROOT/scripts/hi-args.py" "$ARGUMENTS")"
 # Claude estimates the tokens before running this block:
